@@ -21,7 +21,7 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -40,17 +40,18 @@ jobs:
     env:
       TZ: ${{ matrix.tz }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       # The database tests compare against the sqlite3 program.
-      - run: sudo apt-get update && sudo apt-get install -y sqlite3
+      # One unreachable mirror shouldn't fail the build.
+      - run: sudo apt-get update || true; sudo apt-get install -y sqlite3
       - run: cargo test
 
   msrv:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@1.91
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --all-targets
@@ -60,12 +61,13 @@ jobs:
     # comes from this repository's history.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: sudo apt-get update && sudo apt-get install -y gcc libsqlite3-dev
+      # One unreachable mirror shouldn't fail the build.
+      - run: sudo apt-get update || true; sudo apt-get install -y gcc libsqlite3-dev
       - run: cargo build --release
       - run: tests/compare-with-c.sh target/release/wtmp
 
@@ -77,7 +79,7 @@ jobs:
     container: fedora:latest
     steps:
       - run: dnf install -y gcc git sqlite sqlite-devel systemd-devel python3 curl
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
