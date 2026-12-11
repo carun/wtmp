@@ -68,3 +68,20 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y gcc libsqlite3-dev
       - run: cargo build --release
       - run: tests/compare-with-c.sh target/release/wtmp
+
+  with-c-daemon:
+    # Reads and every write command, against the real C wtmpdbd from this
+    # repository's history. It needs libsystemd 257 or later, newer than
+    # Ubuntu's, so this runs on Fedora.
+    runs-on: ubuntu-latest
+    container: fedora:latest
+    steps:
+      - run: dnf install -y gcc git sqlite sqlite-devel systemd-devel python3 curl
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release
+      - run: tests/with-c-daemon.sh target/release/wtmp

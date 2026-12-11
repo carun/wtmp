@@ -8,6 +8,17 @@ use std::path::Path;
 use std::time::Duration;
 
 pub const WTMPDBD: &str = "/run/wtmpdb/socket";
+
+/// wtmpdbd's socket. `WTMP_SOCKET` names another, to try wtmp against a
+/// private wtmpdbd without touching the system's records.
+pub fn socket() -> &'static Path {
+    static SOCKET: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+    SOCKET.get_or_init(|| {
+        std::env::var_os("WTMP_SOCKET")
+            .filter(|s| !s.is_empty())
+            .map_or_else(|| WTMPDBD.into(), Into::into)
+    })
+}
 const TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug)]
@@ -39,6 +50,13 @@ impl fmt::Display for Error {
             Error::Service { id, message } => f.write_str(message.as_deref().unwrap_or(id)),
             Error::Protocol(m) => write!(f, "unexpected reply: {m}"),
         }
+    }
+}
+
+impl Error {
+    /// Whether the service answered with this error.
+    pub fn is(&self, name: &str) -> bool {
+        matches!(self, Error::Service { id, .. } if id == name)
     }
 }
 

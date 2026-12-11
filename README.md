@@ -89,8 +89,9 @@ other word matches loosely.
 
 ## Changing the database
 
-`wtmp boot`, `shutdown`, `rotate` and `import` work only through the `wtmpdbd` service. Without
-it, use the original `wtmpdb` for those. Unlike the original, `wtmp boot` doesn't send a record
+`wtmp boot`, `shutdown`, `rotate` and `import` work only through the `wtmpdbd` service, and
+only as root. Some distributions, such as Ubuntu, ship wtmpdb without that service; there, use
+the original `wtmpdb` for those. `WTMP_SOCKET` points `wtmp` at another `wtmpdbd`, for testing. Unlike the original, `wtmp boot` doesn't send a record
 to the audit log.
 
 If a write to the database was interrupted, or it has unmerged changes in a `-wal` file, `wtmp`
@@ -102,6 +103,7 @@ says so rather than show wrong data.
 cargo test                                          # some tests need sqlite3
 UPDATE_SCREENS=1 cargo test                         # accept changes to the dashboard
 tests/compare-with-c.sh target/release/wtmp         # compare `last` with the C original
+tests/with-c-daemon.sh target/release/wtmp          # every command, against the C wtmpdbd
 tests/demo-db.py demo.db && cargo run -- -f demo.db # try it on invented logins
 ```
 

@@ -27,7 +27,7 @@ pub struct Loaded {
 pub fn load(source: &Source) -> Result<Loaded, String> {
     let mut notes = Vec::new();
     let mut rows = match source.file.as_deref() {
-        None | Some("varlink") => match from_daemon(Path::new(varlink::WTMPDBD)) {
+        None | Some("varlink") => match from_daemon(varlink::socket()) {
             Ok(rows) => rows,
             Err(e) if source.file.is_none() && e.not_running() => {
                 from_file(Path::new(DEFAULT_PATH))?

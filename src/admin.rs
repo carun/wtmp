@@ -1,7 +1,7 @@
 //! Commands that change the database. They only ever ask wtmpdbd to do it.
 
 use crate::db::{self, BOOT_TIME, Source, USER_PROCESS};
-use crate::varlink::{self, WTMPDBD};
+use crate::varlink;
 use crate::when::{self, MIN, SEC};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
@@ -28,6 +28,8 @@ impl Daemon<'_> {
                      wtmp never writes to the database itself. Start wtmpdbd.socket, or use the original wtmpdb.",
                     self.socket.display()
                 )
+            } else if e.is("org.varlink.service.PermissionDenied") {
+                "wtmpdbd only takes changes from root; try again with sudo".into()
             } else {
                 format!("wtmpdbd: {e}")
             }
@@ -59,7 +61,7 @@ fn id(reply: &Map<String, Value>) -> Result<i64, String> {
 fn system(file: &Option<String>) -> Result<Daemon<'static>, String> {
     match file.as_deref() {
         None | Some("varlink") => Ok(Daemon {
-            socket: Path::new(WTMPDBD),
+            socket: varlink::socket(),
         }),
         Some(_) => Err(
             "--file can't be used here: wtmp only changes the system database, through wtmpdbd"
@@ -375,6 +377,14 @@ mod tests {
             socket: Path::new("/nonexistent/socket"),
         };
         assert!(gone.logout(1, 2).unwrap_err().contains("never writes"));
+
+        let (socket, _) = fake(
+            "denied",
+            |_, _| json!({"error": "org.varlink.service.PermissionDenied"}),
+        );
+        let d = Daemon { socket: &socket };
+        assert!(d.logout(1, 2).unwrap_err().contains("sudo"));
+        std::fs::remove_file(socket).unwrap();
     }
 
     #[test]
