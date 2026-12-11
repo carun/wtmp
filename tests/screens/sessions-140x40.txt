@@ -1,0 +1,40 @@
+ wtmp  1 Overview  2 Sessions  3 Timeline  4 Boots  5 Users  6 Stats                                                             ● LIVE 30d
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  / type / to filter: user:name  from:10.*  is:active  longer:1h                                                                   38 of 38
+
+    USER           FROM                         VIA            TTY     STARTED     LASTED
+  Today                                                                                                                                    ▐
+  ▸ arun           192.168.1.20                 sshd           pts/0   13:00       1h 00m ● active                                         ▐
+    arun           192.168.1.20                 sshd           pts/0   10:00          50m                                                  ▐
+    arun           192.168.1.20                 sshd           pts/0   09:00       1h 50m                                                  ▐
+  Yesterday                                                                                                                                ▐
+    arun           192.168.1.20                 sshd           pts/0   13:00       2h 50m                                                  ▐
+    arun           192.168.1.20                 sshd           pts/0   10:00          50m                                                  ▐
+    arun           192.168.1.20                 sshd           pts/0   09:00       1h 50m                                                  ▐
+    root           203.0.113.9                  sshd           pts/2   03:41           4m                                                  ▐
+  Wed 9 Dec                                                                                                                                ▐
+    arun           192.168.1.20                 sshd           pts/0   13:00       2h 50m                                                  ▐
+    deploy         10.0.4.17                    sshd           pts/1   11:30          15m                                                  ▐
+    arun           192.168.1.20                 sshd           pts/0   10:00          50m                                                  ▐
+    arun           192.168.1.20                 sshd           pts/0   09:00       1h 50m                                                  ▐
+  Tue 8 Dec                                                                                                                                ▐
+    arun           192.168.1.20                 sshd           pts/0   13:00       2h 50m                                                  ▐
+    arun           192.168.1.20                 sshd           pts/0   10:00          50m                                                  ▐
+    kavya          local                        gdm-password   :0      09:30       7h 30m                                                  ▐
+    arun           192.168.1.20                 sshd           pts/0   09:00       1h 50m                                                  ▐
+  Mon 7 Dec                                                                                                                                ▐
+    arun           192.168.1.20                 sshd           pts/0   13:00       2h 50m                                                  ▐
+    arun           192.168.1.20                 sshd           pts/0   10:00          50m                                                  ▐
+    arun           192.168.1.20                 sshd           pts/0   09:00       1h 50m
+  Sun 6 Dec
+    arun           192.168.1.20                 sshd           pts/0   13:00      crashed
+    deploy         10.0.4.17                    sshd           pts/1   11:30          15m
+    arun           192.168.1.20                 sshd           pts/0   10:00          50m
+    arun           192.168.1.20                 sshd           pts/0   09:00       1h 50m
+  Sat 5 Dec
+    arun           192.168.1.20                 sshd           pts/0   13:00       2h 50m
+    arun           192.168.1.20                 sshd           pts/0   10:00          50m
+    arun           192.168.1.20                 sshd           pts/0   09:00       1h 50m
+  Fri 4 Dec
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  / filter   enter details   s sort   c columns   y copy   t range   ctrl-p commands   ? help   q quit   T theme   L live

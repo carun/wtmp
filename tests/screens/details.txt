@@ -1,0 +1,24 @@
+ wtmp  1 Overview  2 Sessions  3 Timeline  4 Boots  5 Users  6 Stats ● LIVE 30d
+ ──────────────────────────────────────────────────────────────────────────────
+  / type / to filter: user:name  from:10.*  is:active  longer:1h       38 of 38
+
+    US╭ Session ─────────────────────────────────────────────────────────╮D
+  Toda│ User       arun                                                  │     ▐
+    ar│ From       192.168.1.20                                          │m ●  ▐
+  ▸ ar│ Via        sshd                                                  │m    ▐
+    ar│ Terminal   pts/0                                                 │m    ▐
+  Yest│ Started    Fri 11 December 2026, 10:00:00                        │     ▐
+    ar│ Ended      Fri 11 December 2026, 10:50:00                        │m
+    ar│ Lasted     50m                                                   │m
+    ar│ History    33 logins by arun from here                           │m
+    ro│                                                                  │m
+  Wed │ u same user   f same source   v same method   y copy   esc close │
+    ar╰──────────────────────────────────────────────────────────────────╯m
+    deploy     10.0.4.17          sshd           pts/1   11:30          15m
+    arun       192.168.1.20       sshd           pts/0   10:00          50m
+    arun       192.168.1.20       sshd           pts/0   09:00       1h 50m
+  Tue 8 Dec
+    arun       192.168.1.20       sshd           pts/0   13:00       2h 50m
+    arun       192.168.1.20       sshd           pts/0   10:00          50m
+ ──────────────────────────────────────────────────────────────────────────────
+  / filter   enter details   s sort   c columns   y copy   t range

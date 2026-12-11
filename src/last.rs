@@ -266,26 +266,26 @@ impl<W: Write> Printer<'_, W> {
         if !std::mem::replace(&mut self.first, false) {
             out.write_all(b",\n")?;
         }
-        write!(out, "     {{ \"user\": {},\n", q(l.user))?;
-        write!(out, "       \"tty\": {},\n", q(l.tty))?;
+        writeln!(out, "     {{ \"user\": {},", q(l.user))?;
+        writeln!(out, "       \"tty\": {},", q(l.tty))?;
         if !self.o.no_host {
-            write!(out, "       \"hostname\": {},\n", q(l.host))?;
+            writeln!(out, "       \"hostname\": {},", q(l.host))?;
         }
         if self.o.service {
-            write!(
+            writeln!(
                 out,
-                "       \"service\": {},\n",
+                "       \"service\": {},",
                 q(&format!(" {:<12.12}", l.service))
             )?;
         }
-        write!(out, "       \"login\": {},\n", q(&l.login))?;
+        writeln!(out, "       \"login\": {},", q(&l.login))?;
         if l.length.starts_with([' ', '(']) {
             let len = l.length.trim_start().trim_matches(['(', ')']);
-            write!(out, "       \"logout\": {},\n", q(&l.logout))?;
-            write!(out, "       \"length\": {}\n", q(len))?;
+            writeln!(out, "       \"logout\": {},", q(&l.logout))?;
+            writeln!(out, "       \"length\": {}", q(len))?;
         } else {
             let both = format!("{} {}", l.logout, l.length);
-            write!(out, "       \"logout\": {}\n", q(&both))?;
+            writeln!(out, "       \"logout\": {}", q(&both))?;
         }
         write!(out, "     }}")
     }

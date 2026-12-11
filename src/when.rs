@@ -145,9 +145,9 @@ fn parse_absolute(s: &str, today: Date) -> Option<DateTime> {
 
 fn parse_clock(s: &str) -> Option<Time> {
     let p = numbers(s, ':')?;
-    let (h, m, s) = match p.as_slice() {
-        &[h, m] => (h, m, 0),
-        &[h, m, s] => (h, m, s.min(59)),
+    let (h, m, s) = match *p.as_slice() {
+        [h, m] => (h, m, 0),
+        [h, m, s] => (h, m, s.min(59)),
         _ => return None,
     };
     Time::new(h as i8, m as i8, s as i8, 0).ok()

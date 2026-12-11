@@ -1,0 +1,50 @@
+ wtmp  1 Overview  2 Sessions  3 Timeline  4 Boots  5 Users  6 Stats ● LIVE 30d
+ ──────────────────────────────────────────────────────────────────────────────
+  / type / to filter: user:name  from:10.*  is:active  longer:1h       38 of 38
+  ╭ Help: ↑↓ to scroll, esc to close ────────────────────────────────────────╮
+  │ Everywhere                                                               │
+  │   1 to 6        switch view; also [ and ]                                │ ▐
+  │   ↑ ↓ or j k    move; page up, page down, g and G jump                   │ ▐
+  │   enter         open what's selected                                     │ ▐
+  │   t             change the time range                                    │ ▐
+  │   ctrl-p or :   search every command                                     │ ▐
+  │   T             change the colour theme                                  │ ▐
+  │   L             pause or resume live updates                             │ ▐
+  │   e             export to a file in this directory                       │ ▐
+  │   q             quit                                                     │ ▐
+  │                                                                          │ ▐
+  │ Sessions                                                                 │ ▐
+  │   /             filter; esc clears it                                    │ ▐
+  │   s             change the order                                         │ ▐
+  │   c             choose columns                                           │ ▐
+  │   y             copy the selected session                                │ ▐
+  │   b             save the filter                                          │ ▐
+  │                                                                          │ ▐
+  │ Timeline                                                                 │ ▐
+  │   + and -       zoom in and out                                          │ ▐
+  │   ← →           move through time; 0 returns to now                      │ ▐
+  │   drag          zoom to a stretch of time                                │ ▐
+  │                                                                          │ ▐
+  │ Filters, for Sessions, Timeline and Stats                                │ ▐
+  │   user:arun     this user; * matches anything, commas give choices       │ ▐
+  │   from:10.0.*   where from; from:local for local logins                  │ ▐
+  │   via:sshd      login method                                             │ ▐
+  │   tty:pts/1     terminal                                                 │ ▐
+  │   is:active     active, closed, crashed, remote, local or root           │ ▐
+  │   longer:1h     lasted at least this long; also shorter:5m               │ ▐
+  │   on:2026-12-01 on a date, or on:mon                                     │ ▐
+  │   hour:9-17     logged in between these hours                            │ ▐
+  │   -via:login    a leading minus excludes                                 │ ▐
+  │   word          anything else matches loosely                            │ ▐
+  │                                                                          │ ▐
+  │ A crashed session's end is unknown, so it isn't in any total.            │ ▐
+  │ Failed logins aren't recorded by wtmpdb, so they aren't shown.           │ ▐
+  ╰──────────────────────────────────────────────────────────────────────────╯ ▐
+    arun       192.168.1.20       sshd           pts/0   13:00       2h 50m
+    deploy     10.0.4.17          sshd           pts/1   11:30          15m
+    arun       192.168.1.20       sshd           pts/0   10:00          50m
+    arun       192.168.1.20       sshd           pts/0   09:00       1h 50m
+  Wed 2 Dec
+    arun       192.168.1.20       sshd           pts/0   13:00       2h 50m
+ ──────────────────────────────────────────────────────────────────────────────
+  / filter   enter details   s sort   c columns   y copy   t range

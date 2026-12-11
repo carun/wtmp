@@ -147,4 +147,29 @@ mod tests {
             assert!(!is_archive(no, "wtmp"), "{no}");
         }
     }
+
+    #[test]
+    fn entries_from_the_daemon() {
+        use std::io::{BufRead, BufReader, Write};
+        let path = std::env::temp_dir().join(format!("wtmp-test-{}-readall", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        let t = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut msg = Vec::new();
+            BufReader::new(&s).read_until(0, &mut msg).unwrap();
+            let reply = json!({"parameters": {"Data": [
+                {"ID": 1, "Type": 3, "User": "a", "Login": 5, "Logout": 0, "TTY": "t", "RemoteHost": ""},
+                {"ID": 2, "Type": 1, "User": "reboot", "Login": 1, "Logout": 9, "TTY": "~", "Service": null},
+            ]}});
+            s.write_all(format!("{reply}\0").as_bytes()).unwrap();
+            String::from_utf8(msg).unwrap()
+        });
+        let rows = from_daemon(&path).unwrap();
+        assert!(t.join().unwrap().contains("org.openSUSE.wtmpdb.ReadAll"));
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!((rows[0].logout, &rows[0].host), (None, &None));
+        assert_eq!((rows[1].logout, rows[1].kind), (Some(9), 1));
+        assert!(from_daemon(&path).unwrap_err().not_running());
+    }
 }

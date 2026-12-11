@@ -1,0 +1,40 @@
+ wtmp  1 Overview  2 Sessions  3 Timeline  4 Boots  5 Users  6 Stats                                                             ● LIVE 30d
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  3 boots, 1 crash   up at least 87.3% of the time   longest 4d 7h
+
+  KERNEL                         STARTED             UP FOR      ENDED
+  7.0.0-48-generic               7 Dec 07:00         4d 7h       ● running
+  7.0.0-47-generic               5 Dec 09:00         unknown     ! crash
+  7.0.0-47-generic               1 Dec 08:00         3d 12h      clean shutdown
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  enter its sessions   t range   ctrl-p commands   ? help   q quit   T theme   L live
