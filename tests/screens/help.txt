@@ -24,6 +24,7 @@
   │   + and -       zoom in and out                                          │ ▐
   │   ← →           move through time; 0 returns to now                      │ ▐
   │   drag          zoom to a stretch of time                                │ ▐
+  │   click         a calendar day or month shows just that                  │ ▐
   │                                                                          │ ▐
   │ Filters, for Sessions, Timeline and Stats                                │ ▐
   │   user:arun     this user; * matches anything, commas give choices       │ ▐
@@ -39,8 +40,7 @@
   │                                                                          │ ▐
   │ A crashed session's end is unknown, so it isn't in any total.            │ ▐
   │ Failed logins aren't recorded by wtmpdb, so they aren't shown.           │ ▐
-  ╰──────────────────────────────────────────────────────────────────────────╯ ▐
-    arun       192.168.1.20       sshd           pts/0   13:00       2h 50m
+  ╰──────────────────────────────────────────────────────────────────────────╯
     deploy     10.0.4.17          sshd           pts/1   11:30          15m
     arun       192.168.1.20       sshd           pts/0   10:00          50m
     arun       192.168.1.20       sshd           pts/0   09:00       1h 50m

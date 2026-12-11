@@ -487,6 +487,299 @@ pub fn columns(
     out
 }
 
+/// A part of a calendar that can be clicked: where it is, counted from the
+/// calendar's first line and column, and the time it stands for.
+pub struct Spot {
+    pub x: usize,
+    pub y: usize,
+    pub w: usize,
+    pub from: i64,
+    pub to: i64,
+}
+
+pub struct Calendar {
+    pub lines: Lines,
+    /// The colour scale, for the title line.
+    pub scale: Line<'static>,
+    /// The busiest day or month, if there's room for it.
+    pub note: Option<Line<'static>>,
+    pub spots: Vec<Spot>,
+    /// Each column's first day, so that dragging can select whole weeks.
+    pub columns: Vec<Date>,
+    pub cw: usize,
+}
+
+/// Where the grid of a calendar starts, after the weekday or year labels.
+pub const CAL_LABEL: usize = 7;
+
+/// Text that stays readable on a heat colour.
+fn ink(t: &Theme, on: Color) -> Color {
+    let lum = |c: Color| match c {
+        Color::Rgb(r, g, b) => {
+            0.2126 * f64::from(r) + 0.7152 * f64::from(g) + 0.0722 * f64::from(b)
+        }
+        _ => 128.0,
+    };
+    let (d, l) = if lum(t.bg) < lum(t.fg) {
+        (t.bg, t.fg)
+    } else {
+        (t.fg, t.bg)
+    };
+    if lum(on) > 140.0 { d } else { l }
+}
+
+fn scale(t: &Theme) -> Line<'static> {
+    let mut l = vec![span("less ", t.dim())];
+    for c in t.heat {
+        let ch = if t.name == "terminal" { "▒" } else { "■" };
+        l.push(span(ch, Style::new().fg(c)));
+    }
+    l.push(span(" more ", t.dim()));
+    Line::from(l)
+}
+
+fn busiest(t: &Theme, best: Option<(String, u32)>) -> Option<Line<'static>> {
+    let (when, n) = best.filter(|b| b.1 > 0)?;
+    Some(Line::from(vec![
+        span(" ".repeat(CAL_LABEL), t.dim()),
+        span(
+            format!("Busiest {when}, {}", plural(n as usize, "login")),
+            t.dim(),
+        ),
+    ]))
+}
+
+/// Days as a calendar: one column per week, Monday at the top, months
+/// named above. Wide cells show the day of the month. `None` when the weeks
+/// don't fit in `width`.
+pub fn calendar(t: &Theme, days: &[(Date, u32)], width: usize) -> Option<Calendar> {
+    let (first, last) = (days.first()?.0, days.last()?.0);
+    let lead = first.weekday().to_monday_zero_offset() as usize;
+    let monday = first
+        .checked_sub(jiff::Span::new().days(lead as i64))
+        .ok()?;
+    let weeks = (lead + days.len()).div_ceil(7);
+    let cw = (width.saturating_sub(CAL_LABEL + 1) / weeks).min(5);
+    if cw == 0 {
+        return None;
+    }
+    let max = days.iter().map(|d| d.1).max().unwrap_or(0);
+    let columns: Vec<Date> = (0..weeks)
+        .filter_map(|w| {
+            monday
+                .checked_add(jiff::Span::new().days(7 * w as i64))
+                .ok()
+        })
+        .collect();
+
+    // Month names, each over the week holding its first day. The first
+    // also gives the year, unless that would hide the next one.
+    let starts: Vec<(usize, Date)> = columns
+        .iter()
+        .enumerate()
+        .filter_map(|(w, ws)| {
+            (0..7)
+                .filter_map(|i| ws.checked_add(jiff::Span::new().days(i)).ok())
+                .find(|d| *d >= first && *d <= last && (d.day() == 1 || *d == first))
+                .map(|d| (CAL_LABEL + w * cw, d))
+        })
+        .collect();
+    // Where names collide the later one wins if it starts a year.
+    let mut placed: Vec<(usize, String)> = Vec::new();
+    for (i, (x, d)) in starts.iter().enumerate() {
+        let long = d.strftime("%b %Y").to_string();
+        let room = starts.get(i + 1).is_none_or(|n| n.0 > x + long.len());
+        let name = if d.month() == 1 || (i == 0 && room) {
+            long
+        } else {
+            d.strftime("%b").to_string()
+        };
+        match placed.last() {
+            Some((px, pn)) if px + pn.len() >= *x => {
+                if d.month() == 1 {
+                    placed.pop();
+                    placed.push((*x, name));
+                }
+            }
+            _ => placed.push((*x, name)),
+        }
+    }
+    let mut top = vec![' '; CAL_LABEL + weeks * cw + 9];
+    for (x, name) in placed {
+        for (j, ch) in name.chars().enumerate() {
+            if let Some(c) = top.get_mut(x + j) {
+                *c = ch;
+            }
+        }
+    }
+    let mut lines = vec![Line::from(span(
+        top.into_iter().collect::<String>().trim_end().to_owned(),
+        t.dim(),
+    ))];
+
+    let mut spots = Vec::new();
+    for (wd, name) in WEEKDAYS.iter().enumerate() {
+        let label = if cw > 1 || wd % 2 == 0 { name } else { "" };
+        let mut l = vec![span(format!("  {label:<3}  "), t.dim())];
+        for (w, ws) in columns.iter().enumerate() {
+            let Ok(d) = ws.checked_add(jiff::Span::new().days(wd as i64)) else {
+                continue;
+            };
+            let Some(n) =
+                (d >= first && d <= last).then(|| days[(d - first).get_days() as usize].1)
+            else {
+                l.push(span(" ".repeat(cw), t.text()));
+                continue;
+            };
+            let gap = usize::from(cw > 1);
+            let (ch, color) = t.heat(n, max);
+            let shaded = t.name == "terminal";
+            let (text, style) = if cw >= 3 && !shaded && n > 0 {
+                (
+                    format!("{:>1$}", d.day(), cw - gap),
+                    Style::new().fg(ink(t, color)).bg(color),
+                )
+            } else if cw >= 3 && n == 0 {
+                (
+                    format!("{:>1$}", d.day(), cw - gap),
+                    Style::new().fg(t.line),
+                )
+            } else if n == 0 {
+                (
+                    "·".to_owned() + &" ".repeat(cw - 1 - gap),
+                    Style::new().fg(t.line),
+                )
+            } else {
+                let ch = if shaded { ch } else { '■' };
+                (ch.to_string().repeat(cw - gap), Style::new().fg(color))
+            };
+            l.push(span(text, style));
+            l.push(span(" ".repeat(gap), t.text()));
+            let next = d.tomorrow().unwrap_or(d);
+            spots.push(Spot {
+                x: CAL_LABEL + w * cw,
+                y: 1 + wd,
+                w: cw - gap,
+                from: when::midnight(d),
+                to: when::midnight(next),
+            });
+        }
+        lines.push(Line::from(l));
+    }
+    let best = days
+        .iter()
+        .max_by_key(|(d, n)| (*n, std::cmp::Reverse(*d)))
+        .map(|(d, n)| (d.strftime("%a %-d %b %Y").to_string(), *n));
+    Some(Calendar {
+        lines,
+        scale: scale(t),
+        note: busiest(t, best),
+        spots,
+        columns,
+        cw,
+    })
+}
+
+const MONTHS: [&str; 12] = [
+    "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
+/// Months as a grid, one row per year, for spans too long to show by day.
+/// Shows the newest `rows` years.
+pub fn year_calendar(t: &Theme, days: &[(Date, u32)], rows: usize) -> Calendar {
+    let mut months: std::collections::BTreeMap<(i16, i8), u32> = Default::default();
+    for (d, n) in days {
+        *months.entry((d.year(), d.month())).or_default() += n;
+    }
+    let max = months.values().copied().max().unwrap_or(0);
+    let (first, last) = match (days.first(), days.last()) {
+        (Some(a), Some(z)) => (a.0, z.0),
+        _ => {
+            return Calendar {
+                lines: Vec::new(),
+                scale: scale(t),
+                note: None,
+                spots: Vec::new(),
+                columns: Vec::new(),
+                cw: 0,
+            };
+        }
+    };
+    const W: usize = 5;
+    let mut head = vec![span(" ".repeat(CAL_LABEL), t.dim())];
+    for m in MONTHS {
+        head.push(span(format!("{m:>4} "), t.dim()));
+    }
+    let mut lines = vec![Line::from(head)];
+    let mut spots = Vec::new();
+    let years: Vec<i16> = (first.year()..=last.year()).collect();
+    let shown = &years[years.len().saturating_sub(rows.max(1))..];
+    for (y, year) in shown.iter().enumerate() {
+        let mut l = vec![span(format!("  {year:<5}"), t.dim())];
+        for m in 1..=12i8 {
+            let Ok(start) = Date::new(*year, m, 1) else {
+                continue;
+            };
+            let end = start.last_of_month();
+            if end < first || start > last {
+                l.push(span(" ".repeat(W), t.text()));
+                continue;
+            }
+            let n = months.get(&(*year, m)).copied().unwrap_or(0);
+            let (_, color) = t.heat(n, max);
+            let style = if n == 0 {
+                Style::new().fg(t.line)
+            } else if t.name == "terminal" {
+                Style::new().fg(color)
+            } else {
+                Style::new().fg(ink(t, color)).bg(color)
+            };
+            let text = if n == 0 {
+                "·".to_owned()
+            } else if n > 9999 {
+                "9k+".to_owned()
+            } else {
+                n.to_string()
+            };
+            l.push(span(format!("{text:>4}"), style));
+            l.push(span(" ", t.text()));
+            let from = when::midnight(start.max(first));
+            let to = when::midnight(end.min(last).tomorrow().unwrap_or(end));
+            spots.push(Spot {
+                x: CAL_LABEL + (m as usize - 1) * W,
+                y: 1 + y,
+                w: W - 1,
+                from,
+                to,
+            });
+        }
+        lines.push(Line::from(l));
+    }
+    if shown.len() < years.len() {
+        lines.push(Line::from(span(
+            format!(
+                "{}earlier years are hidden; make the window taller",
+                " ".repeat(CAL_LABEL)
+            ),
+            t.dim(),
+        )));
+    }
+    let best = months
+        .iter()
+        .max_by_key(|((y, m), n)| (**n, std::cmp::Reverse((*y, *m))))
+        .and_then(|((y, m), n)| {
+            Some((Date::new(*y, *m, 1).ok()?.strftime("%B %Y").to_string(), *n))
+        });
+    Calendar {
+        lines,
+        scale: scale(t),
+        note: busiest(t, best),
+        spots,
+        columns: Vec::new(),
+        cw: W,
+    }
+}
+
 pub const LANE_LABEL: usize = 12;
 
 /// One lane per user (more if sessions overlap) and one for the machine.

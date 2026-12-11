@@ -195,6 +195,8 @@ pub enum Hit {
     Panel(Panel),
     Row(Panel, usize),
     Heat(usize, usize),
+    /// A day or month of a calendar.
+    Time(i64, i64),
     /// A row of the main list in the current view.
     List(usize),
     Choice(usize),

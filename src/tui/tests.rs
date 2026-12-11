@@ -334,11 +334,12 @@ fn clicking() {
 #[test]
 fn dragging_selects_time() {
     let mut a = app();
+    a.set_period(Period::Last(7 * DAY));
     press(&mut a, "6");
     render(&mut a, 80, 24);
     let c = a.chart.as_ref().unwrap();
     let (x, y, days) = (c.area.x, c.area.y, c.edges.len() - 1);
-    assert_eq!(days, 11, "from the first record to today");
+    assert_eq!(days, 8, "a column for each date the week touches");
     let (from, to) = (c.edges[1], c.edges[3]);
     let cw = c.cw;
     mouse(&mut a, MouseEventKind::Down(LEFT), x + cw, y);
@@ -346,7 +347,74 @@ fn dragging_selects_time() {
     mouse(&mut a, MouseEventKind::Up(LEFT), x + 2 * cw, y);
     let r = a.range();
     assert_eq!((r.from, r.to), (from, to));
-    assert_eq!(a.period.name(a.h.now), "2 Dec - 3 Dec");
+}
+
+#[test]
+fn the_calendar_selects_days_and_weeks() {
+    let mut a = app();
+    press(&mut a, "6");
+    let s = screen(&mut a);
+    assert!(s.contains("Logins each day"), "{s}");
+    let c = a.chart.as_ref().unwrap();
+    assert_eq!(c.edges.len() - 1, 2, "two weeks, the first one partly");
+    let (x, y, cw) = (c.area.x, c.area.y, c.cw);
+
+    // Dragging inside one column selects its week, cut to the history.
+    mouse(&mut a, MouseEventKind::Down(LEFT), x, y);
+    mouse(&mut a, MouseEventKind::Drag(LEFT), x + 1, y);
+    mouse(&mut a, MouseEventKind::Up(LEFT), x + 1, y);
+    assert_eq!(a.period.name(a.h.now), "1 Dec - 6 Dec");
+
+    // Clicking a day shows just that day: Thursday 3 Dec is in the first week.
+    press(&mut a, "t");
+    press(&mut a, "↓\n");
+    let mut a = app();
+    press(&mut a, "6");
+    screen(&mut a);
+    let (x, y) = (
+        a.chart.as_ref().unwrap().area.x,
+        a.chart.as_ref().unwrap().area.y,
+    );
+    mouse(&mut a, MouseEventKind::Down(LEFT), x + 1, y + 3);
+    mouse(&mut a, MouseEventKind::Up(LEFT), x + 1, y + 3);
+    assert_eq!(a.period.name(a.h.now), "3 Dec");
+    assert_eq!(a.range().to - a.range().from, DAY);
+    let _ = cw;
+}
+
+#[test]
+fn long_periods_are_shown_by_month() {
+    let start = jiff::civil::date(2024, 3, 10);
+    let days: Vec<_> = (0..1000)
+        .map(|i| {
+            (
+                start.checked_add(jiff::Span::new().days(i)).unwrap(),
+                (i % 5) as u32,
+            )
+        })
+        .collect();
+    assert!(
+        crate::view::calendar(&THEMES[0], &days, 80).is_none(),
+        "too many weeks"
+    );
+    let cal = crate::view::year_calendar(&THEMES[0], &days, 2);
+    let s = text_of(&cal.lines);
+    assert!(
+        s.contains("Jan  Feb") && s.contains("2026") && !s.contains("2024 "),
+        "{s}"
+    );
+    assert!(s.contains("earlier years are hidden"), "{s}");
+    assert_eq!(cal.spots.len(), 24, "2025 and 2026");
+    let cal = crate::view::year_calendar(&THEMES[0], &days, 9);
+    let s = text_of(&cal.lines);
+    assert!(
+        s.starts_with("        Jan") && s.contains("  2024             "),
+        "{s}"
+    );
+}
+
+fn text_of(l: &[ratatui::text::Line]) -> String {
+    l.iter().map(|l| l.to_string() + "\n").collect()
 }
 
 #[test]

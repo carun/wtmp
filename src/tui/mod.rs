@@ -64,8 +64,15 @@ impl Period {
             Period::Last(s) => format!("{}m", s / when::MIN),
             Period::Only(r) if r == Range::ALL => "all".into(),
             Period::Only(r) => {
-                let day = |t| when::strftime("%-d %b", t);
-                format!("{} - {}", day(r.from), day((r.to - 1).min(now)))
+                let end = (r.to - 1).min(now);
+                // Years only when it isn't this one.
+                let old = when::date(r.from).year() != when::date(now).year();
+                let day = |t| when::strftime(if old { "%-d %b %Y" } else { "%-d %b" }, t);
+                if when::date(r.from) == when::date(end) {
+                    day(r.from)
+                } else {
+                    format!("{} - {}", day(r.from), day(end))
+                }
             }
         }
     }

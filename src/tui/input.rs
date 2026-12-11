@@ -355,10 +355,16 @@ impl App {
                 }
             }
             MouseEventKind::Up(MouseButton::Left) => {
-                if let Some((a, b)) = self.drag.take()
-                    && a != b
-                {
-                    self.select_time(a, b);
+                if let Some((a, b)) = self.drag.take() {
+                    if a != b {
+                        self.select_time(a, b);
+                    } else if self.view == View::Stats {
+                        // A click: the day under it, or the column.
+                        match self.hits.iter().rev().find(|(r, _)| r.contains(at)) {
+                            Some((_, h @ Hit::Time(..))) => self.click(Some(*h)),
+                            _ => self.select_time(a, b),
+                        }
+                    }
                 }
             }
             _ => {}
@@ -378,6 +384,11 @@ impl App {
             Some(Hit::Filter) => self.edit_filter(),
             Some(Hit::Period) => self.act(Action::Periods),
             Some(Hit::Panel(p)) => self.panel = p,
+            Some(Hit::Time(from, to)) => {
+                self.set_period(Period::Only(Range { from, to }));
+                let name = self.period.name(self.h.now);
+                self.say(format!("Showing {name}; press t to change"));
+            }
             Some(Hit::Heat(d, h)) => {
                 let again = self.panel == Panel::Heat && self.heat == (d, h);
                 (self.panel, self.heat) = (Panel::Heat, (d, h));

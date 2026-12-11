@@ -726,51 +726,6 @@ fn statistics(app: &mut App, f: &mut Frame, a: Rect) {
     filter_bar(app, f, row(a, 0));
     let found: Vec<&Session> = app.found.iter().map(|i| &app.h.sessions[*i]).collect();
 
-    // Logins per day across the top.
-    let days = stats::per_day(&app.h, app.range(), &found);
-    let avail = a.width as usize - 9;
-    let buckets = view::buckets(&days, avail);
-    let cw = (avail / buckets.len().max(1)).clamp(1, 6);
-    let per = buckets.first().map_or(1, |b| b.1);
-    let title = if per == 1 {
-        "Logins each day".into()
-    } else {
-        format!("Logins every {per} days")
-    };
-    f.render_widget(view::title(t, &title), row(a, 2));
-    f.render_widget(
-        Line::from(span("drag to select ", t.dim())).right_aligned(),
-        row(a, 2),
-    );
-    let height = (a.height as usize / 4).clamp(3, 8);
-    let area = Rect {
-        x: a.x + 7,
-        y: a.y + 3,
-        width: (buckets.len() * cw) as u16,
-        height: height as u16,
-    };
-    let mark = app.drag.map(|(x, y)| {
-        let i = |x: u16| (x.saturating_sub(area.x) / cw as u16) as usize;
-        (i(x.min(y)), i(x.max(y)))
-    });
-    let chart = view::columns(t, &buckets, cw, height, mark);
-    let mut edges: Vec<i64> = buckets.iter().map(|b| when::midnight(b.0)).collect();
-    if let Some((d, n, _)) = buckets.last() {
-        let end = d
-            .checked_add(jiff::Span::new().days(*n as i64))
-            .unwrap_or(*d);
-        edges.push(when::midnight(end));
-    }
-    app.chart = Some(Chart {
-        area,
-        edges,
-        cw: cw as u16,
-    });
-    let used = lines(f, below(a, 3), &chart);
-    let mut rest = below(a, 3 + used + 1);
-
-    // Session lengths on the left, rankings on the right.
-    let half = (a.width / 2 - 3).min(46);
     let lengths: Vec<_> = stats::lengths(&found)
         .into_iter()
         .map(|(k, n)| stats::Rank {
@@ -780,6 +735,57 @@ fn statistics(app: &mut App, f: &mut Frame, a: Rect) {
             before: None,
         })
         .collect();
+    // Logins per day across the top: columns for a week, a calendar beyond.
+    let days = stats::per_day(&app.h, app.range(), &found);
+    drop(found);
+    // "The last 7 days" touches 8 dates.
+    let used = if days.len() > 8 {
+        calendar(app, f, a, &days)
+    } else {
+        let avail = a.width as usize - 9;
+        let buckets = view::buckets(&days, avail);
+        let cw = (avail / buckets.len().max(1)).clamp(1, 6);
+        let per = buckets.first().map_or(1, |b| b.1);
+        let title = if per == 1 {
+            "Logins each day".into()
+        } else {
+            format!("Logins every {per} days")
+        };
+        f.render_widget(view::title(t, &title), row(a, 2));
+        f.render_widget(
+            Line::from(span("drag to select ", t.dim())).right_aligned(),
+            row(a, 2),
+        );
+        let height = (a.height as usize / 4).clamp(3, 8);
+        let area = Rect {
+            x: a.x + 7,
+            y: a.y + 3,
+            width: (buckets.len() * cw) as u16,
+            height: height as u16,
+        };
+        let mark = app.drag.map(|(x, y)| {
+            let i = |x: u16| (x.saturating_sub(area.x) / cw as u16) as usize;
+            (i(x.min(y)), i(x.max(y)))
+        });
+        let chart = view::columns(t, &buckets, cw, height, mark);
+        let mut edges: Vec<i64> = buckets.iter().map(|b| when::midnight(b.0)).collect();
+        if let Some((d, n, _)) = buckets.last() {
+            let end = d
+                .checked_add(jiff::Span::new().days(*n as i64))
+                .unwrap_or(*d);
+            edges.push(when::midnight(end));
+        }
+        app.chart = Some(Chart {
+            area,
+            edges,
+            cw: cw as u16,
+        });
+        lines(f, below(a, 3), &chart)
+    };
+    let mut rest = below(a, 3 + used + 1);
+
+    // Session lengths on the left, rankings on the right.
+    let half = (a.width / 2 - 3).min(46);
     let left = Rect {
         width: half - 3,
         ..rest
@@ -855,6 +861,79 @@ fn statistics(app: &mut App, f: &mut Frame, a: Rect) {
     for i in 0..bars.len().min(ranks.len()).min(body.height as usize) {
         app.hits.push((row(body, i as u16), Hit::List(skip + i)));
     }
+}
+
+/// Draws a calendar under the filter, returning the lines it took after the
+/// title. Clicking a day or month shows just that; dragging selects weeks.
+fn calendar(app: &mut App, f: &mut Frame, a: Rect, days: &[(jiff::civil::Date, u32)]) -> u16 {
+    let t = app.theme;
+    let width = a.width as usize;
+    // Leave room below for the session lengths.
+    let room = (a.height as usize).saturating_sub(3 + 1 + 9);
+    let (cal, title) = match view::calendar(t, days, width) {
+        Some(c) => (c, "Logins each day"),
+        None => (
+            view::year_calendar(t, days, room.saturating_sub(3).max(1)),
+            "Logins each month",
+        ),
+    };
+    f.render_widget(view::title(t, title), row(a, 2));
+    f.render_widget(cal.scale.clone().right_aligned(), row(a, 2));
+    let top = below(a, 3);
+    let mut l = cal.lines.clone();
+    if let Some(note) = cal.note.clone()
+        && a.height as usize >= 3 + l.len() + 2 + 9
+    {
+        l.push(note);
+    }
+    let used = lines(f, top, &l);
+    for s in &cal.spots {
+        let r = Rect {
+            x: top.x + s.x as u16,
+            y: top.y + s.y as u16,
+            width: s.w as u16,
+            height: 1,
+        }
+        .intersection(top);
+        if !r.is_empty() {
+            app.hits.push((r, Hit::Time(s.from, s.to)));
+        }
+    }
+    if !cal.columns.is_empty() {
+        let range = app.range();
+        let clip = |d: jiff::civil::Date| when::midnight(d).clamp(range.from, range.to);
+        let mut edges: Vec<i64> = cal.columns.iter().map(|d| clip(*d)).collect();
+        if let Some(d) = cal.columns.last() {
+            edges.push(clip(d.checked_add(jiff::Span::new().days(7)).unwrap_or(*d)));
+        }
+        if let Some(e) = edges.first_mut() {
+            *e = range.from.max(when::midnight(days[0].0));
+        }
+        let area = Rect {
+            x: top.x + view::CAL_LABEL as u16,
+            y: top.y + 1,
+            width: (cal.columns.len() * cal.cw) as u16,
+            height: 7,
+        }
+        .intersection(top);
+        if let Some((x, y)) = app.drag {
+            let r = Rect {
+                x: area.x + (x.min(y) - area.x) / cal.cw as u16 * cal.cw as u16,
+                width: ((x.max(y) - area.x) / cal.cw as u16 + 1
+                    - (x.min(y) - area.x) / cal.cw as u16)
+                    * cal.cw as u16,
+                ..area
+            };
+            f.buffer_mut()
+                .set_style(r.intersection(area), Style::new().bg(t.select));
+        }
+        app.chart = Some(Chart {
+            area,
+            edges,
+            cw: cal.cw as u16,
+        });
+    }
+    used
 }
 
 // ---- popups ----------------------------------------------------------------
@@ -1066,6 +1145,7 @@ fn help(t: &Theme) -> Lines {
                 ("+ and -", "zoom in and out"),
                 ("← →", "move through time; 0 returns to now"),
                 ("drag", "zoom to a stretch of time"),
+                ("click", "a calendar day or month shows just that"),
             ],
         ),
     ];
