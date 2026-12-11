@@ -6,6 +6,11 @@ rust-version = "1.91"
 description = "Login history for Linux: a pure Rust wtmpdb client with a terminal dashboard"
 license = "BSD-2-Clause"
 repository = "https://github.com/carun/wtmp"
+readme = "README.md"
+keywords = ["wtmp", "wtmpdb", "last", "login", "tui"]
+categories = ["command-line-utilities", "os::linux-apis"]
+# Tests and the screens they compare with stay; repository tooling doesn't.
+exclude = [".github/", ".gitignore", "CLAUDE.md", "docs/"]
 
 [dependencies]
 clap = { version = "4.6", features = ["derive"] }

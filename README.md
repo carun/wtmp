@@ -39,11 +39,14 @@ It's written in pure Rust, with no C libraries. It never writes to the database 
 
 ## Install
 
-You need Rust 1.91 or later, and a system that already records logins with wtmpdb: this
-program reads those records, but doesn't make them.
+You need a system that already records logins with wtmpdb: this program reads those
+records, but doesn't make them.
+
+Static binaries for x86_64 and arm64, which run on any distribution, are on the
+[releases page](https://github.com/carun/wtmp/releases). Or, with Rust 1.91 or later:
 
 ```
-cargo install --path .
+cargo install wtmp
 ```
 
 ## Use
