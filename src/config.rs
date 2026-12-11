@@ -12,8 +12,8 @@ pub const EXAMPLE: &str = r#"# Settings for wtmp. Every line is optional.
 # or terminal to use your terminal's own colours.
 # theme = "tokyo-night"
 
-# What to open on: overview, sessions, timeline, boots, users or stats.
-# view = "overview"
+# What to open on: activity, sessions, timeline, boots or users.
+# view = "activity"
 
 # How far back to look at first: 24h, 7d, 30d, 90d, 1y or all.
 # range = "30d"

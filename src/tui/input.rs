@@ -220,7 +220,8 @@ impl App {
 
     fn view_key(&mut self, k: KeyEvent, ctrl: bool) {
         use KeyCode::{
-            BackTab, Char, Down, End, Enter, Esc, Home, Left, PageDown, PageUp, Right, Tab, Up,
+            BackTab, Backspace, Char, Down, End, Enter, Esc, Home, Left, PageDown, PageUp, Right,
+            Tab, Up,
         };
         let page = self.page.max(1) as isize;
         if ctrl {
@@ -236,7 +237,7 @@ impl App {
             Char('q') => self.quit = true,
             Char('?') => self.act(Action::Help),
             Char(':') => self.palette(),
-            Char(c @ '1'..='6') => self.act(Action::Go(View::ALL[c as usize - '1' as usize])),
+            Char(c @ '1'..='5') => self.act(Action::Go(View::ALL[c as usize - '1' as usize])),
             Char('/') => self.edit_filter(),
             Char('t') => self.act(Action::Periods),
             Char('T') => self.act(Action::Themes),
@@ -244,13 +245,18 @@ impl App {
             Char('r') => self.act(Action::Reload),
             Char('e') => self.export_menu(),
             Char('b') => self.act(Action::SaveFilter),
-            Char('[') | BackTab if self.view != View::Overview || k.code != BackTab => self.turn(5),
-            Char(']') | Tab if self.view != View::Overview || k.code != Tab => self.turn(1),
+            Char('[') | BackTab if self.view != View::Activity || k.code != BackTab => self.turn(4),
+            Char(']') | Tab if self.view != View::Activity || k.code != Tab => self.turn(1),
             Tab => self.focus(1),
-            BackTab => self.focus(4),
+            BackTab => self.focus(3),
             Esc => {
-                if !self.filter.is_empty() {
+                if !self.go_back() && !self.filter.is_empty() {
                     self.set_filter("");
+                }
+            }
+            Backspace => {
+                if !self.go_back() {
+                    self.say("Nothing to go back to");
                 }
             }
             Down | Char('j') => self.step(1),
@@ -266,7 +272,12 @@ impl App {
                 let next = Sort::ALL[(self.sort as usize + 1) % Sort::ALL.len()];
                 self.act(Action::Sort(next));
             }
-            Char('s') if self.view == View::Stats => self.sideways(1),
+            Char('s') if self.view == View::Activity => self.next_by(1),
+            Char('w') if self.view == View::Activity => {
+                self.week = !self.week;
+                self.pick = None;
+                self.panel = Panel::Chart;
+            }
             Char('c') if self.view == View::Sessions => self.columns_menu(0),
             Char('y') if self.view == View::Sessions => self.copy(),
             Char('+' | '=') if self.view == View::Timeline => self.zoom(false),
@@ -279,31 +290,31 @@ impl App {
     }
 
     fn turn(&mut self, by: usize) {
-        self.act(Action::Go(View::ALL[(self.view as usize + by) % 6]));
+        self.act(Action::Go(View::ALL[(self.view as usize + by) % 5]));
     }
 
     fn focus(&mut self, by: usize) {
-        self.panel = Panel::ALL[(self.panel as usize + by) % 5];
+        self.panel = Panel::ALL[(self.panel as usize + by) % 4];
     }
 
     fn sideways(&mut self, by: i64) {
         match self.view {
             View::Timeline => self.pan(by),
-            View::Stats => {
-                let i = By::ALL.iter().position(|b| *b == self.by).unwrap_or(0) as i64;
-                self.by = By::ALL[(i + by).rem_euclid(By::ALL.len() as i64) as usize];
-                self.at[View::Stats as usize] = 0;
-            }
-            View::Overview if self.panel == Panel::Heat => {
-                self.heat.1 = (self.heat.1 as i64 + by).rem_euclid(24) as usize;
-            }
-            View::Overview => self.focus(if by > 0 { 1 } else { 4 }),
+            View::Activity if self.panel == Panel::Chart => self.move_pick(by as isize, true),
+            View::Activity if self.panel == Panel::Ranks => self.next_by(by),
+            View::Activity => self.focus(if by > 0 { 1 } else { 3 }),
             _ => {}
         }
     }
 
+    fn next_by(&mut self, by: i64) {
+        let i = By::ALL.iter().position(|b| *b == self.by).unwrap_or(0) as i64;
+        self.by = By::ALL[(i + by).rem_euclid(By::ALL.len() as i64) as usize];
+        self.rows[Panel::Ranks as usize] = 0;
+    }
+
     fn edit_filter(&mut self) {
-        if !matches!(self.view, View::Sessions | View::Timeline | View::Stats) {
+        if !matches!(self.view, View::Sessions | View::Timeline | View::Activity) {
             self.view = View::Sessions;
         }
         self.editing = Some(self.filter.clone());
@@ -358,10 +369,10 @@ impl App {
                 if let Some((a, b)) = self.drag.take() {
                     if a != b {
                         self.select_time(a, b);
-                    } else if self.view == View::Stats {
+                    } else if self.view == View::Activity {
                         // A click: the day under it, or the column.
                         match self.hits.iter().rev().find(|(r, _)| r.contains(at)) {
-                            Some((_, h @ Hit::Time(..))) => self.click(Some(*h)),
+                            Some((_, h @ (Hit::Time(..) | Hit::Cell(..)))) => self.click(Some(*h)),
                             _ => self.select_time(a, b),
                         }
                     }
@@ -384,17 +395,15 @@ impl App {
             Some(Hit::Filter) => self.edit_filter(),
             Some(Hit::Period) => self.act(Action::Periods),
             Some(Hit::Panel(p)) => self.panel = p,
-            Some(Hit::Time(from, to)) => {
-                self.set_period(Period::Only(Range { from, to }));
-                let name = self.period.name(self.h.now);
-                self.say(format!("Showing {name}; press t to change"));
+            Some(Hit::Time(from, to)) => self.zoom_to(from, to),
+            Some(Hit::By(by)) => {
+                self.panel = Panel::Ranks;
+                self.by = by;
+                self.rows[Panel::Ranks as usize] = 0;
             }
-            Some(Hit::Heat(d, h)) => {
-                let again = self.panel == Panel::Heat && self.heat == (d, h);
-                (self.panel, self.heat) = (Panel::Heat, (d, h));
-                if again {
-                    self.open();
-                }
+            Some(Hit::Cell(r, c)) => {
+                (self.panel, self.pick) = (Panel::Chart, Some((r, c)));
+                self.open_cell();
             }
             Some(Hit::Row(p, i)) => {
                 let again = self.panel == p && self.rows[p as usize] == i;

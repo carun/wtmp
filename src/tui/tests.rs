@@ -1,9 +1,10 @@
 use super::draw::draw;
-use super::state::{App, Modal, View};
+use super::state::{App, Modal, Mode, View};
 use super::{Options, Period};
 use crate::config::Config;
 use crate::db::Source;
 use crate::model::History;
+use crate::model::Range;
 use crate::sqlite_ro::Row;
 use crate::theme::{Level, THEMES};
 use crate::when::{self, DAY, HOUR, MIN};
@@ -257,7 +258,11 @@ fn the_selection_shows_without_colour() {
 fn filtering() {
     let mut a = app();
     press(&mut a, "/user:deploy\n");
-    assert_eq!((a.view, a.found.len()), (View::Sessions, 3));
+    assert_eq!(
+        (a.view, a.found.len()),
+        (View::Activity, 3),
+        "Activity follows filters"
+    );
     press(&mut a, "/ is:bad");
     assert!(screen(&mut a).contains("isn't known"));
     assert_eq!(a.found.len(), 3, "the rest of the filter still applies");
@@ -281,16 +286,55 @@ fn the_selected_session_survives_new_logins() {
 }
 
 #[test]
-fn overview_panels_lead_to_sessions() {
+fn activity_opens_things_and_esc_goes_back() {
     let mut a = app();
-    let (d, h) = a.heat;
+    screen(&mut a);
+    assert_eq!(a.mode, Mode::Calendar, "eleven days of history");
+    assert_eq!(a.pick, Some((0, 10)), "starts on the latest day");
+
+    // A day shows its hours; an hour lists its sessions.
+    press(&mut a, "\n");
+    assert_eq!(a.period.name(a.h.now), "11 Dec");
+    let s = screen(&mut a);
+    assert_eq!(a.mode, Mode::Hours);
+    assert!(s.contains("30d › 11 Dec"), "{s}");
+    a.pick = Some((0, 9));
     press(&mut a, "\n");
     assert_eq!(a.view, View::Sessions);
-    assert!(!a.found.is_empty(), "{d} {h}: {}", a.filter);
-    press(&mut a, "1\t\n");
-    assert_eq!(a.filter, "user:arun");
-    press(&mut a, "1\t\t\n");
-    assert!(a.view == View::Sessions || a.view == View::Boots);
+    assert_eq!(a.period.name(a.h.now), "11 Dec 09:00-10:00");
+    assert!(!a.found.is_empty());
+
+    press(&mut a, "\x1b");
+    assert_eq!(
+        (a.view, a.period.name(a.h.now)),
+        (View::Activity, "11 Dec".into())
+    );
+    assert_eq!(a.pick, Some((0, 9)), "the cursor is where it was");
+    press(&mut a, "\x1b");
+    assert_eq!(a.period, Period::Last(30 * DAY));
+    assert!(a.back.is_empty());
+
+    // Rankings lead to a filter, which esc takes away again.
+    press(&mut a, "\t\n");
+    assert_eq!((a.view, a.filter.as_str()), (View::Sessions, "user:arun"));
+    press(&mut a, "\x1b");
+    assert_eq!((a.view, a.filter.as_str()), (View::Activity, ""));
+
+    // A typical week leads to that weekday and hour.
+    press(&mut a, "w");
+    screen(&mut a);
+    assert_eq!(a.mode, Mode::Week);
+    press(&mut a, "\n");
+    assert!(a.filter.starts_with("on:"), "{}", a.filter);
+}
+
+#[test]
+fn a_few_days_are_shown_by_hour() {
+    let mut a = app();
+    a.set_period(Period::Last(3 * DAY));
+    let s = screen(&mut a);
+    assert_eq!((a.mode, a.shape), (Mode::Days, (4, 24)));
+    assert!(s.contains("Fri 11 Dec") && s.contains("Tue 8 Dec"), "{s}");
 }
 
 #[test]
@@ -334,25 +378,26 @@ fn clicking() {
 #[test]
 fn dragging_selects_time() {
     let mut a = app();
-    a.set_period(Period::Last(7 * DAY));
-    press(&mut a, "6");
+    let day = Range {
+        from: at(10, 0, 0),
+        to: at(11, 0, 0),
+    };
+    a.set_period(Period::Only(day));
     render(&mut a, 80, 24);
+    assert_eq!(a.mode, Mode::Hours);
     let c = a.chart.as_ref().unwrap();
-    let (x, y, days) = (c.area.x, c.area.y, c.edges.len() - 1);
-    assert_eq!(days, 8, "a column for each date the week touches");
-    let (from, to) = (c.edges[1], c.edges[3]);
+    let (x, y) = (c.area.x, c.area.y);
+    assert_eq!(c.edges.len(), 25, "an edge each hour, and the end");
     let cw = c.cw;
-    mouse(&mut a, MouseEventKind::Down(LEFT), x + cw, y);
-    mouse(&mut a, MouseEventKind::Drag(LEFT), x + 2 * cw, y);
-    mouse(&mut a, MouseEventKind::Up(LEFT), x + 2 * cw, y);
-    let r = a.range();
-    assert_eq!((r.from, r.to), (from, to));
+    mouse(&mut a, MouseEventKind::Down(LEFT), x + 9 * cw, y);
+    mouse(&mut a, MouseEventKind::Drag(LEFT), x + 10 * cw, y);
+    mouse(&mut a, MouseEventKind::Up(LEFT), x + 10 * cw, y);
+    assert_eq!(a.period.name(a.h.now), "10 Dec 09:00-11:00");
 }
 
 #[test]
 fn the_calendar_selects_days_and_weeks() {
     let mut a = app();
-    press(&mut a, "6");
     let s = screen(&mut a);
     assert!(s.contains("Logins each day"), "{s}");
     let c = a.chart.as_ref().unwrap();
@@ -369,7 +414,6 @@ fn the_calendar_selects_days_and_weeks() {
     press(&mut a, "t");
     press(&mut a, "↓\n");
     let mut a = app();
-    press(&mut a, "6");
     screen(&mut a);
     let (x, y) = (
         a.chart.as_ref().unwrap().area.x,
@@ -394,10 +438,10 @@ fn long_periods_are_shown_by_month() {
         })
         .collect();
     assert!(
-        crate::view::calendar(&THEMES[0], &days, 80).is_none(),
+        crate::view::calendar(&THEMES[0], &days, 80, None).is_none(),
         "too many weeks"
     );
-    let cal = crate::view::year_calendar(&THEMES[0], &days, 2);
+    let cal = crate::view::year_calendar(&THEMES[0], &days, 2, None);
     let s = text_of(&cal.lines);
     assert!(
         s.contains("Jan  Feb") && s.contains("2026") && !s.contains("2024 "),
@@ -405,7 +449,7 @@ fn long_periods_are_shown_by_month() {
     );
     assert!(s.contains("earlier years are hidden"), "{s}");
     assert_eq!(cal.spots.len(), 24, "2025 and 2026");
-    let cal = crate::view::year_calendar(&THEMES[0], &days, 9);
+    let cal = crate::view::year_calendar(&THEMES[0], &days, 9, None);
     let s = text_of(&cal.lines);
     assert!(
         s.starts_with("        Jan") && s.contains("  2024             "),

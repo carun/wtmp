@@ -1,0 +1,40 @@
+ wtmp  1 Activity  2 Sessions  3 Timeline  4 Boots  5 Users                                                                      ● LIVE 30d
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  / type / to filter: user:name  from:10.*  is:active  longer:1h                                                                   38 of 38
+
+  38 sessions               1 active now              at least 87.3% up         3 boots, 1 crash
+                            ●                         ━━━━━━━━━━╌╌
+
+  Now
+  ● arun       pts/0    192.168.1.20        sshd               1h 00m
+  Worth a look (3)
+  ! Root login over SSH: root from 203.0.113.9, 10 Dec 03:41
+  ! Crash: the boot of 5 Dec 09:00 has no shutdown record
+  ! First login by this user: kavya on :0, 8 Dec 09:30
+
+▸ Logins each day: Fri 11 Dec 2026, 3 logins                                                                                less ■■■■■ more
+       Dec 2026
+  Mon          7
+  Tue     1    8
+  Wed     2    9
+  Thu     3   10
+  Fri     4   11
+  Sat     5
+  Sun     6
+
+  How long sessions last                      By user source service hour weekday kernel
+  under 1m                              0     arun                    ██████████████████████████████████████████████████████████████    33
+  1-5m      █▏                          1     deploy                  █████▋                                                             3
+  5-15m                                 0     kavya                   █▉                                                                 1
+  15-60m    ████████████████▏          14     root                    █▉                                                                 1
+  1-4h      ███████████████████████    20
+  4-12h     █▏                          1
+  over 12h                              0
+
+
+
+
+
+
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  tab next part   enter open   w week   t range   ctrl-p commands   ? help   q quit   T theme   L live

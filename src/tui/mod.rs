@@ -68,7 +68,12 @@ impl Period {
                 // Years only when it isn't this one.
                 let old = when::date(r.from).year() != when::date(now).year();
                 let day = |t| when::strftime(if old { "%-d %b %Y" } else { "%-d %b" }, t);
-                if when::date(r.from) == when::date(end) {
+                let whole = |t: i64| when::midnight(when::date(t)) == t;
+                if !whole(r.from) || !(r.to > now || whole(r.to)) {
+                    // Part of a day: give the times.
+                    let to = when::strftime("%H:%M", r.to.min(now));
+                    format!("{} {}-{to}", day(r.from), when::strftime("%H:%M", r.from))
+                } else if when::date(r.from) == when::date(end) {
                     day(r.from)
                 } else {
                     format!("{} - {}", day(r.from), day(end))

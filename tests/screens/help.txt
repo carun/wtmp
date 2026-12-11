@@ -1,17 +1,23 @@
- wtmp  1 Overview  2 Sessions  3 Timeline  4 Boots  5 Users  6 Stats ● LIVE 30d
- ──────────────────────────────────────────────────────────────────────────────
-  / type / to filter: user:name  from:10.*  is:active  longer:1h       38 of 38
-  ╭ Help: ↑↓ to scroll, esc to close ────────────────────────────────────────╮
-  │ Everywhere                                                               │
-  │   1 to 6        switch view; also [ and ]                                │ ▐
-  │   ↑ ↓ or j k    move; page up, page down, g and G jump                   │ ▐
-  │   enter         open what's selected                                     │ ▐
+ w╭ Help: ↑↓ to scroll, esc to close ────────────────────────────────────────╮d
+ ─│ Everywhere                                                               │─
+  │   1 to 5        switch view; also [ and ]                                │8
+  │   ↑ ↓ or j k    move; page up, page down, g and G jump                   │
+  │   enter         open what's selected                                     │
+  │   esc           go back to where you were before                         │ ▐
   │   t             change the time range                                    │ ▐
   │   ctrl-p or :   search every command                                     │ ▐
   │   T             change the colour theme                                  │ ▐
   │   L             pause or resume live updates                             │ ▐
   │   e             export to a file in this directory                       │ ▐
   │   q             quit                                                     │ ▐
+  │                                                                          │ ▐
+  │ Activity                                                                 │ ▐
+  │   tab           move between who's on, alerts, chart and rankings        │ ▐
+  │   enter         open a day or month; an hour lists its sessions          │ ▐
+  │   click         the same, with the mouse                                 │ ▐
+  │   drag          over weeks or hours, to zoom to them                     │ ▐
+  │   w             show a typical week instead of the days                  │ ▐
+  │   ← →           in rankings, group by something else; also s             │ ▐
   │                                                                          │ ▐
   │ Sessions                                                                 │ ▐
   │   /             filter; esc clears it                                    │ ▐
@@ -24,9 +30,8 @@
   │   + and -       zoom in and out                                          │ ▐
   │   ← →           move through time; 0 returns to now                      │ ▐
   │   drag          zoom to a stretch of time                                │ ▐
-  │   click         a calendar day or month shows just that                  │ ▐
   │                                                                          │ ▐
-  │ Filters, for Sessions, Timeline and Stats                                │ ▐
+  │ Filters, for Activity, Sessions and Timeline                             │ ▐
   │   user:arun     this user; * matches anything, commas give choices       │ ▐
   │   from:10.0.*   where from; from:local for local logins                  │ ▐
   │   via:sshd      login method                                             │ ▐
@@ -35,16 +40,11 @@
   │   longer:1h     lasted at least this long; also shorter:5m               │ ▐
   │   on:2026-12-01 on a date, or on:mon                                     │ ▐
   │   hour:9-17     logged in between these hours                            │ ▐
-  │   -via:login    a leading minus excludes                                 │ ▐
-  │   word          anything else matches loosely                            │ ▐
-  │                                                                          │ ▐
-  │ A crashed session's end is unknown, so it isn't in any total.            │ ▐
-  │ Failed logins aren't recorded by wtmpdb, so they aren't shown.           │ ▐
+  │   -via:login    a leading minus excludes                                 │
+  │   word          anything else matches loosely                            │
+  │                                                                          │
+  │ A crashed session's end is unknown, so it isn't in any total.            │
+  │ Failed logins aren't recorded by wtmpdb, so they aren't shown.           │
   ╰──────────────────────────────────────────────────────────────────────────╯
-    deploy     10.0.4.17          sshd           pts/1   11:30          15m
-    arun       192.168.1.20       sshd           pts/0   10:00          50m
-    arun       192.168.1.20       sshd           pts/0   09:00       1h 50m
-  Wed 2 Dec
-    arun       192.168.1.20       sshd           pts/0   13:00       2h 50m
  ──────────────────────────────────────────────────────────────────────────────
   / filter   enter details   s sort   c columns   y copy   t range

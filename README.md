@@ -5,26 +5,35 @@ database kept by [wtmpdb](https://github.com/thkukuk/wtmpdb) and shows it as a d
 as short reports, or as the classic `last`.
 
 ```
- wtmp  1 Overview  2 Sessions  3 Timeline  4 Boots  5 Users  6 Stats ● LIVE 30d
+ wtmp  1 Activity  2 Sessions  3 Timeline  4 Boots  5 Users          ● LIVE 30d
  ──────────────────────────────────────────────────────────────────────────────
+  / type / to filter: user:name  from:10.*  is:active  longer:1h     103 of 103
 
-  115 sessions       2 active now       96.6% up           4 boots
-  ▲ 8%               ● ●                ━━━━━━━━━━━╌       = no change
+  103 sessions       2 active now       at least 96.1% up  6 boots, 1 crash
+  ▼ 12%              ● ●                ━━━━━━━━━━━╌       ▲ 100%
 
-  Now
-  ● deploy     pts/1    10.0.4.17           sshd                  13m
-  ● arun       tty2     local               gdm-password       3h 05m
+  Now 1/2       ● deploy     pts/1    10.0.4.17           sshd
+  Worth a look  ! Crash: the boot of 3 Dec 20:31 has no shutdown record
+▸ Logins each day: Fri 11 Dec 2026, 4 logins                    less ■■■■■ more
+       Nov 2026       Dec
+  Mon         16   23   30    7
+  Tue         17   24    1    8
+  Wed    11   18   25    2    9
+  Thu    12   19   26    3   10
+  Fri    13   20   27    4   11
+  Sat    14   21   28    5
+  Sun    15   22   29    6
 
-▸ Monday 13:00, 5 logins          Who
-       00    06    12    18       arun           ██████████████████████   104
-  Mon  ·······▒·░▒▒▒█░▒░·▒····░   deploy         █▌                         7
-  Tue  ·▒·····░░▒░▒▒▒·░░▒░·····   kavya          ▍                          2
-  Wed  ······░░░█▒█·█░··▒░░·░··
-  Thu  ··░·░···▒··▒▒░·▒░·░░····   How
-  Fri  ··░··░░·░▒░░▒░▒▒▒··▒░···   gdm-password   ██████████████████████    55
-  Sat  ···░········▒░·░░·······   sshd           ████████████████████▍     51
-  Sun  ··········░····░········   login          ███▋                       9
+  How long sessions last             By user source service hour weekday kernel
+  under 1m     0  1-4h     █  38     arun       ███████████    89  ▼ 18%
+  1-5m     ▂   5  4-12h    ▃  10     deploy     █▎             10  ▲ 67%
+  5-15m    ▄  14  over 12h ▂   2     mani       ▎               2  = no change
+  15-60m   ▇  32                     kavya      ▏               1  = no change
 ```
+
+The Activity view draws the period to fit its length: hours for a day, days by hour for a
+week, a calendar for longer, and months for years. Enter or a click opens a day, month or hour,
+and Esc goes back.
 
 It's written in pure Rust, with no C libraries. It never writes to the database file.
 

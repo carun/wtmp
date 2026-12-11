@@ -35,6 +35,15 @@ pub fn date(usec: i64) -> Date {
     zoned(usec).map_or(Date::constant(1970, 1, 1), |z| z.date())
 }
 
+/// The local start of hour `h` of day `d`; hour 24 is the next midnight.
+pub fn at_hour(d: Date, h: usize) -> i64 {
+    if h >= 24 {
+        return midnight(d.tomorrow().unwrap_or(d));
+    }
+    let t = Time::new(h as i8, 0, 0, 0).unwrap_or(Time::midnight());
+    from_civil(d.to_datetime(t)).unwrap_or(0)
+}
+
 /// Local midnight starting `d`.
 pub fn midnight(d: Date) -> i64 {
     from_civil(d.to_datetime(Time::midnight())).unwrap_or(0)

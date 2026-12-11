@@ -1,4 +1,4 @@
- wtmp  1 Overview  2 Sessions  3 Timeline  4 Boots  5 Users  6 Stats ● LIVE 30d
+ wtmp  1 Activity  2 Sessions  3 Timeline  4 Boots  5 Users          ● LIVE 30d
  ──────────────────────────────────────────────────────────────────────────────
   / type / to filter: user:name  from:10.*  is:active  longer:1h       38 of 38
 

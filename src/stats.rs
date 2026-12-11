@@ -246,6 +246,27 @@ pub fn per_day(h: &History, range: Range, sessions: &[&Session]) -> Vec<(Date, u
     out
 }
 
+/// Logins by local hour on each day of the range.
+pub fn day_hours(h: &History, range: Range, sessions: &[&Session]) -> Vec<(Date, [u32; 24])> {
+    let mut by: BTreeMap<Date, [u32; 24]> = BTreeMap::new();
+    for z in sessions.iter().filter_map(|s| when::zoned(s.start)) {
+        by.entry(z.date()).or_insert([0; 24])[z.hour() as usize] += 1;
+    }
+    per_day(h, range, &[])
+        .into_iter()
+        .map(|(d, _)| (d, by.get(&d).copied().unwrap_or([0; 24])))
+        .collect()
+}
+
+/// Logins by local weekday (Monday first) and hour.
+pub fn week_hours(sessions: &[&Session]) -> [[u32; 24]; 7] {
+    let mut heat = [[0; 24]; 7];
+    for z in sessions.iter().filter_map(|s| when::zoned(s.start)) {
+        heat[z.weekday().to_monday_zero_offset() as usize][z.hour() as usize] += 1;
+    }
+    heat
+}
+
 /// Session lengths: labels and counts.
 pub fn lengths(sessions: &[&Session]) -> Vec<(&'static str, usize)> {
     const EDGES: [(&str, i64); 7] = [

@@ -1,6 +1,6 @@
 //! Drawing the dashboard.
 
-use super::state::{App, Ask, Chart, Col, Hit, Item, Modal, Panel, Sort, View};
+use super::state::{App, Ask, Chart, Col, Hit, Item, Modal, Mode, Panel, Sort, View};
 use crate::model::{End, Session};
 use crate::query;
 use crate::stats::{self, By, Stats};
@@ -36,12 +36,11 @@ pub fn draw(app: &mut App, f: &mut Frame) {
             ..area
         };
         match app.view {
-            View::Overview => overview(app, f, body),
+            View::Activity => activity(app, f, body),
             View::Sessions => sessions(app, f, body),
             View::Timeline => timeline(app, f, body),
             View::Boots => boots(app, f, body),
             View::Users => users(app, f, body),
-            View::Stats => statistics(app, f, body),
         }
         rule(t, f, row(area, area.height - 2));
         footer(app, f, row(area, area.height - 1));
@@ -132,7 +131,17 @@ fn header(app: &mut App, f: &mut Frame, a: Rect) {
         let r = put(f, span(text, style));
         app.hits.push((r, Hit::Tab(v)));
     }
-    let period = app.period.name(app.h.now);
+    // The way back, as long as there's room for it.
+    let mut path: Vec<String> = app.back.iter().map(|b| b.period.name(app.h.now)).collect();
+    path.push(app.period.name(app.h.now));
+    path.dedup();
+    let room = a.right().saturating_sub(x) as usize;
+    // Leave room for at least the symbol of the status.
+    while path.len() > 1 && path.iter().map(|p| p.chars().count() + 3).sum::<usize>() + 2 > room {
+        path.remove(0);
+        path[0] = format!("… {}", path[0]);
+    }
+    let period = path.join(" › ");
     let status = match (&app.load_error, app.live) {
         (Some(_), _) => span("! ERROR", t.bad),
         (_, true) => span("● LIVE", t.good),
@@ -177,7 +186,7 @@ fn footer(app: &App, f: &mut Frame, a: Rect) {
     }
     let own: &[(&str, &str)] = match app.view {
         _ if app.editing.is_some() => &[("enter", "done"), ("esc", "cancel"), ("ctrl-u", "clear")],
-        View::Overview => &[("tab", "next panel"), ("enter", "open")],
+        View::Activity => &[("tab", "next part"), ("enter", "open"), ("w", "week")],
         View::Sessions => &[
             ("/", "filter"),
             ("enter", "details"),
@@ -193,7 +202,6 @@ fn footer(app: &App, f: &mut Frame, a: Rect) {
         ],
         View::Boots => &[("enter", "its sessions")],
         View::Users => &[("enter", "their sessions")],
-        View::Stats => &[("← →", "group by"), ("enter", "open"), ("/", "filter")],
     };
     let common: &[(&str, &str)] = &[
         ("t", "range"),
@@ -209,7 +217,12 @@ fn footer(app: &App, f: &mut Frame, a: Rect) {
     } else {
         common
     };
-    for (k, what) in own.iter().chain(rest) {
+    let back: &[(&str, &str)] = if app.back.is_empty() || app.editing.is_some() {
+        &[]
+    } else {
+        &[("esc", "back")]
+    };
+    for (k, what) in back.iter().chain(own).chain(rest) {
         let part = [
             span(format!(" {k} "), t.title()),
             span(format!("{what}  "), t.dim()),
@@ -222,126 +235,550 @@ fn footer(app: &App, f: &mut Frame, a: Rect) {
     f.render_widget(l, a);
 }
 
-// ---- overview --------------------------------------------------------------
+// ---- activity ---------------------------------------------------------------
 
-fn overview(app: &mut App, f: &mut Frame, a: Rect) {
+/// The chart of Activity, before it's placed.
+struct Plot {
+    title: String,
+    /// Shown at the right of the title line.
+    scale: Option<Line<'static>>,
+    lines: Lines,
+    /// Clickable places: x and y from the first line, width, height.
+    hits: Vec<(u16, u16, u16, u16, Hit)>,
+    /// Columns that can be dragged over: their area, each column's width, and
+    /// the time at each column's start and after the last.
+    drag: Option<(Rect, u16, Vec<i64>)>,
+}
+
+fn count_text(n: u32) -> String {
+    view::plural(n as usize, "login")
+}
+
+/// Chooses the chart for the period and builds it, `width` wide.
+fn plot(app: &mut App, found: &[&Session], width: usize) -> Plot {
     let t = app.theme;
     let range = app.range();
-    let s = Stats::new(&app.h, range);
-    let width = a.width as usize;
-    let roomy = !app.compact && a.height >= 20;
-    let gap = u16::from(roomy);
-
-    let kpis = view::kpis(&app.ctx(), &s, width);
-    let counts = s.heat;
-    let mut left = below(a, gap);
-    left = below(left, lines(f, left, &kpis));
-    left = below(left, 1);
-
-    // Give the list of who's on whatever the fixed parts leave over, within reason.
-    let fixed = 1 + 1 + 9 + gap + 1 + 2;
-    let max = left.height.saturating_sub(fixed).clamp(2, 6) as usize;
-    let now = view::now(&app.ctx(), max);
-    panel(app, f, &mut left, Panel::Now, "Now".into(), now, a.width);
-    left = below(left, gap);
-
-    // The heatmap, with rankings beside it.
-    let cw = if width >= 100 { 2 } else { 1 };
-    let heat_w = (7 + 24 * cw + 3) as u16;
-    let focus = app.panel == Panel::Heat;
-    let mut title = "Logins by day and hour".to_owned();
-    if focus {
-        title = view::heat_caption(&counts, app.heat);
-    }
-    let heat = view::heatmap(t, &counts, cw, focus.then_some(app.heat));
-    let grid = Rect {
-        y: left.y + 2,
-        x: left.x + 7,
-        ..left
+    let days = stats::per_day(&app.h, range, found);
+    let n = days.len();
+    // "The last 7 days" touches 8 dates.
+    let mut mode = match n {
+        _ if app.week && n > 1 => Mode::Week,
+        0 | 1 => Mode::Hours,
+        2..=8 => Mode::Days,
+        _ => Mode::Calendar,
     };
-    for d in 0..7u16 {
-        for h in 0..24u16 {
-            let r = Rect {
-                x: grid.x + h * cw as u16,
-                y: grid.y + d,
-                width: cw as u16,
-                height: 1,
+    let focus = app.panel == Panel::Chart;
+    let first = days.first().map(|d| d.0);
+    let today = when::date(app.h.now);
+
+    // The shape, a place to start the cursor, and the chart itself.
+    let cal = if mode == Mode::Calendar {
+        let c = view::calendar(t, &days, width, None);
+        if c.is_none() {
+            mode = Mode::Months;
+        }
+        c
+    } else {
+        None
+    };
+    let months = match (days.first(), days.last()) {
+        (Some(a), Some(z)) => view::month_index(a.0, z.0) + 1,
+        _ => 1,
+    };
+    let (shape, start) = match mode {
+        Mode::Hours => {
+            let h = if first == Some(today) {
+                when::zoned(app.h.now).map_or(12, |z| z.hour() as usize)
+            } else {
+                12
             };
-            app.hits.push((r, Hit::Heat(d as usize, h as usize)));
+            ((1, 24), (0, h))
+        }
+        Mode::Days => ((n, 24), (n - 1, 12)),
+        Mode::Week => ((7, 24), (0, 9)),
+        Mode::Calendar => ((1, n), (0, n - 1)),
+        Mode::Months => ((1, months), (0, months - 1)),
+    };
+    if app.mode != mode || app.shape != shape {
+        app.pick = None;
+    }
+    (app.mode, app.shape) = (mode, shape);
+    let pick = *app.pick.get_or_insert(start);
+    let pick = (pick.0.min(shape.0 - 1), pick.1.min(shape.1 - 1));
+    app.pick = Some(pick);
+    let cursor = focus.then_some(pick);
+
+    match mode {
+        Mode::Hours => {
+            let d = first.unwrap_or(today);
+            let hours = stats::day_hours(&app.h, range, found)
+                .first()
+                .map_or([0; 24], |x| x.1);
+            let cw = (width.saturating_sub(9) / 24).clamp(1, 6);
+            let height = 5;
+            let area = Rect::new(7, 0, (24 * cw) as u16, height as u16);
+            let mark = app.drag.map(|(x, y)| {
+                let i = |x: u16| (x.saturating_sub(app.chart_x) / cw as u16) as usize;
+                (i(x.min(y)), i(x.max(y)))
+            });
+            let lines = view::columns(
+                t,
+                &hours,
+                cw,
+                height,
+                mark,
+                cursor.map(|c| c.1),
+                ("00:00", "23:00"),
+            );
+            let hits = (0..24)
+                .map(|i| {
+                    (
+                        7 + (i * cw) as u16,
+                        0,
+                        cw as u16,
+                        height as u16,
+                        Hit::Cell(0, i),
+                    )
+                })
+                .collect();
+            let edges = (0..=24)
+                .map(|h| when::at_hour(d, h).clamp(range.from, range.to))
+                .collect();
+            let mut title = format!("Logins each hour, {}", d.strftime("%a %-d %b"));
+            if focus {
+                title += &format!(": {:02}:00, {}", pick.1, count_text(hours[pick.1]));
+            }
+            Plot {
+                title,
+                scale: None,
+                lines,
+                hits,
+                drag: Some((area, cw as u16, edges)),
+            }
+        }
+        Mode::Days | Mode::Week => {
+            let rows: Vec<(String, [u32; 24])> = if mode == Mode::Days {
+                stats::day_hours(&app.h, range, found)
+                    .into_iter()
+                    .map(|(d, h)| (d.strftime("%a %-d %b").to_string(), h))
+                    .collect()
+            } else {
+                stats::week_hours(found)
+                    .iter()
+                    .enumerate()
+                    .map(|(i, h)| (stats::WEEKDAYS[i].to_owned(), *h))
+                    .collect()
+            };
+            let lw = view::heat_label(&rows);
+            let cw = (width.saturating_sub(lw + 2) / 24).clamp(1, 3);
+            let lines = view::heatgrid(t, &rows, cw, cursor);
+            let mut hits = Vec::new();
+            for r in 0..rows.len() {
+                for h in 0..24 {
+                    let x = (lw + h * cw) as u16;
+                    hits.push((x, 1 + r as u16, cw as u16, 1, Hit::Cell(r, h)));
+                }
+                // The date opens that day.
+                if mode == Mode::Days
+                    && let Some(d) = days.get(r).map(|d| d.0)
+                {
+                    let from = when::midnight(d).max(range.from);
+                    let to = when::at_hour(d, 24).min(range.to);
+                    hits.push((2, 1 + r as u16, (lw - 4) as u16, 1, Hit::Time(from, to)));
+                }
+            }
+            let n = rows.get(pick.0).map_or(0, |r| r.1[pick.1]);
+            let mut title = if mode == Mode::Days {
+                "Logins by day and hour".to_owned()
+            } else {
+                "A typical week".to_owned()
+            };
+            if focus {
+                let when = if mode == Mode::Days {
+                    rows.get(pick.0).map_or("", |r| r.0.as_str())
+                } else {
+                    stats::WEEKDAYS_LONG[pick.0]
+                };
+                title += &format!(": {when} {:02}:00, {}", pick.1, count_text(n));
+            }
+            Plot {
+                title,
+                scale: Some(view::scale(t)),
+                lines,
+                hits,
+                drag: None,
+            }
+        }
+        Mode::Calendar | Mode::Months => {
+            let cal = if mode == Mode::Calendar {
+                view::calendar(t, &days, width, cursor.map(|c| c.1)).or(cal)
+            } else {
+                Some(view::year_calendar(t, &days, 6, cursor.map(|c| c.1)))
+            };
+            let Some(cal) = cal else {
+                return Plot {
+                    title: String::new(),
+                    scale: None,
+                    lines: Vec::new(),
+                    hits: Vec::new(),
+                    drag: None,
+                };
+            };
+            let hits = cal
+                .spots
+                .iter()
+                .map(|s| (s.x as u16, s.y as u16, s.w as u16, 1, Hit::Cell(0, s.index)))
+                .collect();
+            let name = if mode == Mode::Calendar {
+                "Logins each day"
+            } else {
+                "Logins each month"
+            };
+            let title = if !focus {
+                name.to_owned()
+            } else if mode == Mode::Calendar {
+                let (d, n) = days[pick.1];
+                format!("{name}: {}, {}", d.strftime("%a %-d %b %Y"), count_text(n))
+            } else {
+                let start = first.unwrap_or(today).first_of_month();
+                let m = start
+                    .checked_add(jiff::Span::new().months(pick.1 as i64))
+                    .unwrap_or(start);
+                let n = days
+                    .iter()
+                    .filter(|(d, _)| d.year() == m.year() && d.month() == m.month())
+                    .map(|d| d.1)
+                    .sum();
+                format!("{name}: {}, {}", m.strftime("%B %Y"), count_text(n))
+            };
+            // Dragging over a calendar selects whole weeks.
+            let drag = (!cal.columns.is_empty()).then(|| {
+                // Within the period, and not before the first record.
+                let lo = first.map_or(range.from, |d| range.from.max(when::midnight(d)));
+                let clip = |d: jiff::civil::Date| when::midnight(d).clamp(lo, range.to.max(lo));
+                let mut edges: Vec<i64> = cal.columns.iter().map(|d| clip(*d)).collect();
+                if let Some(d) = cal.columns.last() {
+                    edges.push(clip(d.checked_add(jiff::Span::new().days(7)).unwrap_or(*d)));
+                }
+                let area = Rect::new(
+                    view::CAL_LABEL as u16,
+                    1,
+                    (cal.columns.len() * cal.cw) as u16,
+                    7,
+                );
+                (area, cal.cw as u16, edges)
+            });
+            Plot {
+                title,
+                scale: Some(cal.scale),
+                lines: cal.lines,
+                hits,
+                drag,
+            }
         }
     }
-    let mut under = left;
-    panel(app, f, &mut under, Panel::Heat, title, heat, heat_w);
+}
 
-    let mut side = Rect {
-        x: left.x + heat_w,
-        width: left.width.saturating_sub(heat_w + 2),
-        height: 9.min(left.height),
-        ..left
+/// A panel squeezed into one line: its name, then its selected row.
+fn one_line(
+    app: &mut App,
+    f: &mut Frame,
+    a: Rect,
+    p: Panel,
+    name: &str,
+    body: Option<Line<'static>>,
+) {
+    let t = app.theme;
+    let on = app.panel == p;
+    let n = app.panel_len(p);
+    let label = if n > 1 {
+        format!("{name} {}/{n}", app.rows[p as usize].min(n - 1) + 1)
+    } else {
+        name.to_owned()
     };
-    let ctx_users = app.users.clone();
-    for (p, by, rows, name) in [
-        (Panel::Who, By::User, 3, "Who"),
-        (Panel::How, By::Service, 3, "How"),
-    ] {
-        let ranks = app.ranks_all(by);
-        let o = Bars {
-            width: side.width as usize,
-            max: rows,
-            label: (side.width as usize / 3).clamp(6, 14),
-            delta: false,
-            cursor: (app.panel == p).then_some(app.rows[p as usize]),
-        };
-        let bars = {
-            let c = view::Ctx {
-                h: &app.h,
-                range,
-                theme: t,
-                users: &ctx_users,
-            };
-            view::bars(t, &ranks, &o, &|k| report::rank_color(&c, by, k))
-        };
-        let skip = o.cursor.map_or(0, |c| (c + 1).saturating_sub(rows));
-        let on = app.panel == p;
-        f.render_widget(heading(t, name, on).spans.remove(1), row(side, 0));
-        app.hits.push((row(side, 0), Hit::Panel(p)));
-        lines(f, below(side, 1), &bars);
-        for i in 0..bars.len().min(rows).min(ranks.len()) {
+    f.render_widget(heading(t, &label, on), a);
+    app.hits.push((a, Hit::Panel(p)));
+    let x = 14.min(a.width);
+    let rest = Rect {
+        x: a.x + x,
+        width: a.width - x,
+        ..a
+    };
+    if let Some(mut l) = body {
+        if on && n > 0 {
+            l = view::pad(l, rest.width as usize).style(Style::new().bg(t.select));
+        }
+        f.render_widget(l, rest);
+        if n > 0 {
             app.hits
-                .push((row(side, 1 + i as u16), Hit::Row(p, skip + i)));
-        }
-        side = below(side, 5);
-        if side.height == 0 {
-            break;
+                .push((rest, Hit::Row(p, app.rows[p as usize].min(n - 1))));
         }
     }
+}
 
-    left = below(under, gap);
-    if left.height >= 2 {
-        let max = left.height as usize - 1;
-        let focus = app.panel == Panel::Alerts;
-        let skip = if focus {
-            (app.rows[Panel::Alerts as usize] + 1).saturating_sub(max)
-        } else {
-            0
+fn activity(app: &mut App, f: &mut Frame, a: Rect) {
+    let t = app.theme;
+    let width = a.width as usize;
+    filter_bar(app, f, row(a, 0));
+    // Copied, because building the chart also updates its cursor.
+    let owned: Vec<Session> = app
+        .found
+        .iter()
+        .map(|i| app.h.sessions[*i].clone())
+        .collect();
+    let found: Vec<&Session> = owned.iter().collect();
+    let lengths: Vec<_> = stats::lengths(&found)
+        .into_iter()
+        .map(|(k, n)| stats::Rank {
+            key: k.into(),
+            count: n,
+            time: 0,
+            before: None,
+        })
+        .collect();
+    let s = Stats::new(&app.h, app.range());
+    let kpis = view::kpis(&app.ctx(), &s, width);
+    let plot = plot(app, &found, width - 2);
+    drop(found);
+
+    // Share out the height: everything gets a line first, then the rest goes
+    // to gaps, the lists at the bottom, who's on and the alerts.
+    let active = app.h.active().count();
+    let alerts = app.alerts.len();
+    let chart_h = 1 + plot.lines.len() as u16;
+    let base = 1 + kpis.len() as u16 + 2 + chart_h + 1 + 5;
+    let mut spare = a.height.saturating_sub(base);
+    let mut take = |n: u16| {
+        let ok = spare >= n;
+        if ok {
+            spare -= n;
+        }
+        ok
+    };
+    let gap_top = u16::from(take(1));
+    let gap_kpi = u16::from(take(1));
+    let bottom_more = (0..3).take_while(|_| take(1)).count() as u16;
+    let now_rows = if active > 0 && take(active.min(4) as u16) {
+        active.min(4)
+    } else {
+        0
+    };
+    let alert_rows = if alerts > 0 && take(alerts.min(4) as u16) {
+        alerts.min(4)
+    } else {
+        0
+    };
+    let gap_chart = u16::from(take(1));
+
+    let mut y = below(a, 1 + gap_top);
+    y = below(y, lines(f, y, &kpis));
+    y = below(y, gap_kpi);
+
+    // Who's on.
+    if now_rows > 0 {
+        let body = view::now(&app.ctx(), now_rows);
+        panel(app, f, &mut y, Panel::Now, "Now".into(), body, a.width);
+    } else {
+        let i = app.rows[Panel::Now as usize];
+        let body = match app.h.active().nth(i).or(app.h.active().next()) {
+            Some(s) => view::now_line(&app.ctx(), s),
+            None => Line::from(span("  Nobody is logged in", t.dim())),
         };
-        let mut l: Lines = app
+        one_line(app, f, row(y, 0), Panel::Now, "Now", Some(body));
+        y = below(y, 1);
+    }
+
+    // What's worth a look.
+    if alert_rows > 0 {
+        let body = app
             .alerts
             .iter()
-            .skip(skip)
-            .take(max)
             .map(|x| view::alert_line(t, x, width - 2))
             .collect();
-        if l.is_empty() {
-            l.push(Line::from(span("  Nothing unusual", t.good)));
-        }
-        let n = app.alerts.len();
-        let title = if n > max {
-            format!("Worth a look ({n})")
-        } else {
-            "Worth a look".into()
+        let title = format!("Worth a look ({alerts})");
+        let mut here = Rect {
+            height: 1 + alert_rows as u16,
+            ..y
         };
-        panel(app, f, &mut left, Panel::Alerts, title, l, a.width);
+        panel(app, f, &mut here, Panel::Alerts, title, body, a.width);
+        y = below(y, 1 + alert_rows as u16);
+    } else {
+        let i = app.rows[Panel::Alerts as usize];
+        let body = match app.alerts.get(i).or(app.alerts.first()) {
+            Some(x) => view::alert_line(t, x, width - 16),
+            None => Line::from(span("  Nothing unusual", t.good)),
+        };
+        one_line(app, f, row(y, 0), Panel::Alerts, "Worth a look", Some(body));
+        y = below(y, 1);
+    }
+    y = below(y, gap_chart);
+
+    // The chart.
+    let on = app.panel == Panel::Chart;
+    f.render_widget(heading(t, &plot.title, on), row(y, 0));
+    app.hits.push((row(y, 0), Hit::Panel(Panel::Chart)));
+    if let Some(s) = plot.scale {
+        f.render_widget(s.right_aligned(), row(y, 0));
+    }
+    let top = below(y, 1);
+    lines(f, top, &plot.lines);
+    for (x, dy, w, h, hit) in plot.hits {
+        let r = Rect::new(top.x + x, top.y + dy, w, h).intersection(top);
+        if !r.is_empty() {
+            app.hits.push((r, hit));
+        }
+    }
+    if let Some((area, cw, edges)) = plot.drag {
+        let area = Rect {
+            x: top.x + area.x,
+            y: top.y + area.y,
+            ..area
+        }
+        .intersection(top);
+        app.chart_x = area.x;
+        if let Some((x, x2)) = app.drag
+            && plot.title.starts_with("Logins each day")
+        {
+            let col = |x: u16| (x.saturating_sub(area.x)) / cw;
+            let r = Rect {
+                x: area.x + col(x.min(x2)) * cw,
+                width: (col(x.max(x2)) - col(x.min(x2)) + 1) * cw,
+                ..area
+            };
+            f.buffer_mut()
+                .set_style(r.intersection(area), Style::new().bg(t.select));
+        }
+        app.chart = Some(Chart { area, edges, cw });
+    }
+    y = below(y, chart_h + 1);
+
+    // Session lengths on the left, rankings on the right.
+    let rest = Rect {
+        height: (5 + bottom_more + spare).min(y.height),
+        ..y
+    };
+    bottom(app, f, rest, &lengths);
+}
+
+fn bottom(app: &mut App, f: &mut Frame, rest: Rect, lengths: &[stats::Rank]) {
+    let t = app.theme;
+    let half = (rest.width / 2).saturating_sub(3).min(46);
+    let left = Rect {
+        width: half.saturating_sub(3),
+        ..rest
+    };
+    f.render_widget(view::title(t, "How long sessions last"), row(left, 0));
+    let inner = Rect {
+        x: left.x + 2,
+        width: left.width.saturating_sub(2),
+        ..below(left, 1)
+    };
+    let top = lengths.iter().map(|r| r.count).max().unwrap_or(0);
+    if top == 0 {
+        f.render_widget(span("Nothing in this period", t.dim()), row(inner, 0));
+    } else if inner.height > 0 {
+        // In as many columns as it takes to fit.
+        let per = inner.height as usize;
+        let cols = lengths.len().div_ceil(per);
+        let cw = inner.width / cols as u16;
+        for (i, r) in lengths.iter().enumerate() {
+            let cell_area = Rect {
+                x: inner.x + (i / per) as u16 * cw,
+                width: cw.saturating_sub(1),
+                ..row(inner, (i % per) as u16)
+            };
+            let label = 9;
+            if cols > 1 || r.count == 0 {
+                // Too narrow for bars: a block whose height shows the share.
+                let e = (r.count * 7).div_ceil(top.max(1)).min(7);
+                let block = if r.count == 0 {
+                    " "
+                } else {
+                    ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"][e]
+                };
+                let style = if r.count == 0 { t.dim() } else { t.text() };
+                let w = (cell_area.width as usize).saturating_sub(label + 2);
+                let l = Line::from(vec![
+                    cell(&r.key, label, style),
+                    span(block, Style::new().fg(t.hues[3])),
+                    cell_right(&r.count.to_string(), w, style),
+                ]);
+                f.render_widget(l, cell_area);
+                continue;
+            }
+            let o = Bars {
+                width: cell_area.width as usize,
+                max: 1,
+                label,
+                delta: false,
+                cursor: None,
+            };
+            // Scale every bar against the longest one.
+            let one = vec![
+                r.clone(),
+                stats::Rank {
+                    count: top,
+                    ..r.clone()
+                },
+            ];
+            let l = view::bars(t, &one, &o, &|_| t.hues[3]);
+            lines(f, cell_area, &l);
+        }
+    }
+
+    let rest = Rect {
+        x: rest.x + half,
+        width: rest.width.saturating_sub(half + 1),
+        ..rest
+    };
+    let on = app.panel == Panel::Ranks;
+    let mut l = Line::from(vec![
+        span(if on { "▸ " } else { "  " }, t.accent),
+        span("By ", t.title()),
+    ]);
+    let mut x = rest.x + 5;
+    for by in By::ALL {
+        let style = if by == app.by {
+            t.title().add_modifier(Modifier::UNDERLINED)
+        } else {
+            t.dim()
+        };
+        l.spans.extend([span(by.name(), style), span(" ", t.dim())]);
+        let w = by.name().len() as u16;
+        app.hits
+            .push((Rect::new(x, rest.y, w, 1).intersection(rest), Hit::By(by)));
+        x += w + 1;
+    }
+    f.render_widget(
+        l,
+        Rect {
+            x: rest.x - 2,
+            width: rest.width + 2,
+            ..row(rest, 0)
+        },
+    );
+    let ranks = app.ranks(app.by);
+    let body = below(rest, 1);
+    let at = app.rows[Panel::Ranks as usize].min(ranks.len().saturating_sub(1));
+    let o = Bars {
+        width: rest.width as usize,
+        max: body.height as usize,
+        label: (rest.width as usize / 4).clamp(9, 24),
+        delta: rest.width >= 36 && app.range().previous(&app.h).is_some(),
+        cursor: on.then_some(at),
+    };
+    let bars = view::bars(t, &ranks, &o, &|k| {
+        report::rank_color(&app.ctx(), app.by, k)
+    });
+    lines(f, body, &bars);
+    let skip = if on {
+        (at + 1).saturating_sub(o.max)
+    } else {
+        0
+    };
+    for i in 0..bars.len().min(ranks.len()).min(body.height as usize) {
+        app.hits
+            .push((row(body, i as u16), Hit::Row(Panel::Ranks, skip + i)));
     }
 }
 
@@ -719,223 +1156,6 @@ fn users(app: &mut App, f: &mut Frame, a: Rect) {
     lines(f, right, &l);
 }
 
-// ---- statistics ------------------------------------------------------------
-
-fn statistics(app: &mut App, f: &mut Frame, a: Rect) {
-    let t = app.theme;
-    filter_bar(app, f, row(a, 0));
-    let found: Vec<&Session> = app.found.iter().map(|i| &app.h.sessions[*i]).collect();
-
-    let lengths: Vec<_> = stats::lengths(&found)
-        .into_iter()
-        .map(|(k, n)| stats::Rank {
-            key: k.into(),
-            count: n,
-            time: 0,
-            before: None,
-        })
-        .collect();
-    // Logins per day across the top: columns for a week, a calendar beyond.
-    let days = stats::per_day(&app.h, app.range(), &found);
-    drop(found);
-    // "The last 7 days" touches 8 dates.
-    let used = if days.len() > 8 {
-        calendar(app, f, a, &days)
-    } else {
-        let avail = a.width as usize - 9;
-        let buckets = view::buckets(&days, avail);
-        let cw = (avail / buckets.len().max(1)).clamp(1, 6);
-        let per = buckets.first().map_or(1, |b| b.1);
-        let title = if per == 1 {
-            "Logins each day".into()
-        } else {
-            format!("Logins every {per} days")
-        };
-        f.render_widget(view::title(t, &title), row(a, 2));
-        f.render_widget(
-            Line::from(span("drag to select ", t.dim())).right_aligned(),
-            row(a, 2),
-        );
-        let height = (a.height as usize / 4).clamp(3, 8);
-        let area = Rect {
-            x: a.x + 7,
-            y: a.y + 3,
-            width: (buckets.len() * cw) as u16,
-            height: height as u16,
-        };
-        let mark = app.drag.map(|(x, y)| {
-            let i = |x: u16| (x.saturating_sub(area.x) / cw as u16) as usize;
-            (i(x.min(y)), i(x.max(y)))
-        });
-        let chart = view::columns(t, &buckets, cw, height, mark);
-        let mut edges: Vec<i64> = buckets.iter().map(|b| when::midnight(b.0)).collect();
-        if let Some((d, n, _)) = buckets.last() {
-            let end = d
-                .checked_add(jiff::Span::new().days(*n as i64))
-                .unwrap_or(*d);
-            edges.push(when::midnight(end));
-        }
-        app.chart = Some(Chart {
-            area,
-            edges,
-            cw: cw as u16,
-        });
-        lines(f, below(a, 3), &chart)
-    };
-    let mut rest = below(a, 3 + used + 1);
-
-    // Session lengths on the left, rankings on the right.
-    let half = (a.width / 2 - 3).min(46);
-    let left = Rect {
-        width: half - 3,
-        ..rest
-    };
-    f.render_widget(view::title(t, "How long sessions last"), row(left, 0));
-    let inner = Rect {
-        x: left.x + 2,
-        width: left.width - 2,
-        ..below(left, 1)
-    };
-    let top = lengths.iter().map(|r| r.count).max().unwrap_or(0);
-    if top == 0 {
-        f.render_widget(span("Nothing in this period", t.dim()), row(inner, 0));
-    } else {
-        for (i, r) in lengths.iter().enumerate().take(inner.height as usize) {
-            let o = Bars {
-                width: inner.width as usize,
-                max: 1,
-                label: 9,
-                delta: false,
-                cursor: None,
-            };
-            let mut one = vec![r.clone()];
-            // Scale every bar against the longest one.
-            one.push(stats::Rank {
-                count: top,
-                ..r.clone()
-            });
-            let l = view::bars(t, &one, &o, &|_| t.hues[3]);
-            if r.count > 0 {
-                lines(f, row(inner, i as u16), &l);
-            } else {
-                let zero = Line::from(vec![
-                    cell(&r.key, 10, t.dim()),
-                    cell_right("0", inner.width as usize - 11, t.dim()),
-                ]);
-                f.render_widget(zero, row(inner, i as u16));
-            }
-        }
-    }
-
-    rest = Rect {
-        x: rest.x + half,
-        width: rest.width - half - 1,
-        ..rest
-    };
-    let mut l = Line::from(span("By ", t.title()));
-    for by in By::ALL {
-        let style = if by == app.by {
-            t.title().add_modifier(Modifier::UNDERLINED)
-        } else {
-            t.dim()
-        };
-        l.spans.extend([span(by.name(), style), span(" ", t.dim())]);
-    }
-    f.render_widget(l, row(rest, 0));
-    let ranks = app.ranks(app.by);
-    let body = below(rest, 1);
-    app.page = body.height as usize;
-    let at = app.at[View::Stats as usize].min(ranks.len().saturating_sub(1));
-    let o = Bars {
-        width: rest.width as usize,
-        max: body.height as usize,
-        label: (rest.width as usize / 4).clamp(9, 24),
-        delta: rest.width >= 36 && app.range().previous(&app.h).is_some(),
-        cursor: Some(at),
-    };
-    let bars = view::bars(t, &ranks, &o, &|k| {
-        report::rank_color(&app.ctx(), app.by, k)
-    });
-    lines(f, body, &bars);
-    let skip = (at + 1).saturating_sub(o.max);
-    for i in 0..bars.len().min(ranks.len()).min(body.height as usize) {
-        app.hits.push((row(body, i as u16), Hit::List(skip + i)));
-    }
-}
-
-/// Draws a calendar under the filter, returning the lines it took after the
-/// title. Clicking a day or month shows just that; dragging selects weeks.
-fn calendar(app: &mut App, f: &mut Frame, a: Rect, days: &[(jiff::civil::Date, u32)]) -> u16 {
-    let t = app.theme;
-    let width = a.width as usize;
-    // Leave room below for the session lengths.
-    let room = (a.height as usize).saturating_sub(3 + 1 + 9);
-    let (cal, title) = match view::calendar(t, days, width) {
-        Some(c) => (c, "Logins each day"),
-        None => (
-            view::year_calendar(t, days, room.saturating_sub(3).max(1)),
-            "Logins each month",
-        ),
-    };
-    f.render_widget(view::title(t, title), row(a, 2));
-    f.render_widget(cal.scale.clone().right_aligned(), row(a, 2));
-    let top = below(a, 3);
-    let mut l = cal.lines.clone();
-    if let Some(note) = cal.note.clone()
-        && a.height as usize >= 3 + l.len() + 2 + 9
-    {
-        l.push(note);
-    }
-    let used = lines(f, top, &l);
-    for s in &cal.spots {
-        let r = Rect {
-            x: top.x + s.x as u16,
-            y: top.y + s.y as u16,
-            width: s.w as u16,
-            height: 1,
-        }
-        .intersection(top);
-        if !r.is_empty() {
-            app.hits.push((r, Hit::Time(s.from, s.to)));
-        }
-    }
-    if !cal.columns.is_empty() {
-        let range = app.range();
-        let clip = |d: jiff::civil::Date| when::midnight(d).clamp(range.from, range.to);
-        let mut edges: Vec<i64> = cal.columns.iter().map(|d| clip(*d)).collect();
-        if let Some(d) = cal.columns.last() {
-            edges.push(clip(d.checked_add(jiff::Span::new().days(7)).unwrap_or(*d)));
-        }
-        if let Some(e) = edges.first_mut() {
-            *e = range.from.max(when::midnight(days[0].0));
-        }
-        let area = Rect {
-            x: top.x + view::CAL_LABEL as u16,
-            y: top.y + 1,
-            width: (cal.columns.len() * cal.cw) as u16,
-            height: 7,
-        }
-        .intersection(top);
-        if let Some((x, y)) = app.drag {
-            let r = Rect {
-                x: area.x + (x.min(y) - area.x) / cal.cw as u16 * cal.cw as u16,
-                width: ((x.max(y) - area.x) / cal.cw as u16 + 1
-                    - (x.min(y) - area.x) / cal.cw as u16)
-                    * cal.cw as u16,
-                ..area
-            };
-            f.buffer_mut()
-                .set_style(r.intersection(area), Style::new().bg(t.select));
-        }
-        app.chart = Some(Chart {
-            area,
-            edges,
-            cw: cal.cw as u16,
-        });
-    }
-    used
-}
-
 // ---- popups ----------------------------------------------------------------
 
 fn popup(t: &Theme, f: &mut Frame, area: Rect, title: &str, w: u16, h: u16) -> Rect {
@@ -1118,15 +1338,27 @@ fn help(t: &Theme) -> Lines {
         (
             "Everywhere",
             &[
-                ("1 to 6", "switch view; also [ and ]"),
+                ("1 to 5", "switch view; also [ and ]"),
                 ("↑ ↓ or j k", "move; page up, page down, g and G jump"),
                 ("enter", "open what's selected"),
+                ("esc", "go back to where you were before"),
                 ("t", "change the time range"),
                 ("ctrl-p or :", "search every command"),
                 ("T", "change the colour theme"),
                 ("L", "pause or resume live updates"),
                 ("e", "export to a file in this directory"),
                 ("q", "quit"),
+            ],
+        ),
+        (
+            "Activity",
+            &[
+                ("tab", "move between who's on, alerts, chart and rankings"),
+                ("enter", "open a day or month; an hour lists its sessions"),
+                ("click", "the same, with the mouse"),
+                ("drag", "over weeks or hours, to zoom to them"),
+                ("w", "show a typical week instead of the days"),
+                ("← →", "in rankings, group by something else; also s"),
             ],
         ),
         (
@@ -1145,7 +1377,6 @@ fn help(t: &Theme) -> Lines {
                 ("+ and -", "zoom in and out"),
                 ("← →", "move through time; 0 returns to now"),
                 ("drag", "zoom to a stretch of time"),
-                ("click", "a calendar day or month shows just that"),
             ],
         ),
     ];
@@ -1165,7 +1396,7 @@ fn help(t: &Theme) -> Lines {
     for (name, rows) in keys {
         section(name, rows);
     }
-    section("Filters, for Sessions, Timeline and Stats", query::HELP);
+    section("Filters, for Activity, Sessions and Timeline", query::HELP);
     out.push(Line::default());
     out.push(Line::from(span(
         "A crashed session's end is unknown, so it isn't in any total.",

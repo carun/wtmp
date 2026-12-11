@@ -2,7 +2,7 @@
 
 use crate::alerts::Alert;
 use crate::model::{Boot, End, History, Range, Session};
-use crate::stats::{Profile, Rank, Stats, WEEKDAYS, WEEKDAYS_LONG};
+use crate::stats::{Profile, Rank, Stats, WEEKDAYS};
 use crate::theme::{Theme, blend, cell, cell_right, span};
 use crate::when::{self, DAY, HOUR, MIN};
 use jiff::civil::Date;
@@ -199,17 +199,38 @@ pub fn heatmap(
     cw: usize,
     cursor: Option<(usize, usize)>,
 ) -> Lines {
-    let max = heat.iter().flatten().copied().max().unwrap_or(0);
+    let rows: Vec<(String, [u32; 24])> = heat
+        .iter()
+        .enumerate()
+        .map(|(d, h)| (WEEKDAYS[d].to_owned(), *h))
+        .collect();
+    heatgrid(t, &rows, cw, cursor)
+}
+
+/// Where the cells of a heat grid with these labels start.
+pub fn heat_label(rows: &[(String, [u32; 24])]) -> usize {
+    4 + rows.iter().map(|r| r.0.chars().count()).max().unwrap_or(3)
+}
+
+/// Labelled rows of 24 hours under an axis; each hour is `cw` columns.
+pub fn heatgrid(
+    t: &Theme,
+    rows: &[(String, [u32; 24])],
+    cw: usize,
+    cursor: Option<(usize, usize)>,
+) -> Lines {
+    let lw = heat_label(rows);
+    let max = rows.iter().flat_map(|r| r.1).max().unwrap_or(0);
     let axis: String = ["00", "06", "12", "18"]
         .iter()
         .map(|h| format!("{h:<0$}", 6 * cw))
         .collect();
     let mut out = vec![Line::from(vec![
-        span("       ", t.dim()),
+        span(" ".repeat(lw), t.dim()),
         span(axis, t.dim()),
     ])];
-    for (d, hours) in heat.iter().enumerate() {
-        let mut l = vec![span(format!("  {}  ", WEEKDAYS[d]), t.dim())];
+    for (d, (label, hours)) in rows.iter().enumerate() {
+        let mut l = vec![span(format!("  {label:<0$}  ", lw - 4), t.dim())];
         for (h, n) in hours.iter().enumerate() {
             let (ch, color) = t.heat(*n, max);
             let mut text = ch.to_string().repeat(cw);
@@ -230,11 +251,6 @@ pub fn heatmap(
         out.push(Line::from(l));
     }
     out
-}
-
-pub fn heat_caption(heat: &[[u32; 24]; 7], (d, h): (usize, usize)) -> String {
-    let n = heat[d][h] as usize;
-    format!("{} {h:02}:00, {}", WEEKDAYS_LONG[d], plural(n, "login"))
 }
 
 const EIGHTHS: [&str; 8] = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"];
@@ -422,22 +438,18 @@ pub fn profile(c: &Ctx, user: &str, p: &Profile, cw: usize) -> Lines {
 // ---- charts --------------------------------------------------------------
 
 /// Days grouped so that they fit in `cols` columns: first day, length, logins.
-pub fn buckets(days: &[(Date, u32)], cols: usize) -> Vec<(Date, usize, u32)> {
-    let per = days.len().div_ceil(cols.max(1)).max(1);
-    days.chunks(per)
-        .map(|c| (c[0].0, c.len(), c.iter().map(|d| d.1).sum()))
-        .collect()
-}
-
-/// A column chart. `cw` columns per bucket; `mark` is a selected span of buckets.
+/// A column chart. `cw` columns per count; `mark` is a selected span and
+/// `cursor` one column. `ends` labels the first and last columns.
 pub fn columns(
     t: &Theme,
-    b: &[(Date, usize, u32)],
+    counts: &[u32],
     cw: usize,
     height: usize,
     mark: Option<(usize, usize)>,
+    cursor: Option<usize>,
+    ends: (&str, &str),
 ) -> Lines {
-    let max = b.iter().map(|b| b.2).max().unwrap_or(0).max(1);
+    let max = counts.iter().copied().max().unwrap_or(0).max(1);
     let mut out = Vec::new();
     for row in (0..height).rev() {
         let label = match row {
@@ -446,7 +458,7 @@ pub fn columns(
             _ => String::new(),
         };
         let mut l = vec![span(format!("  {label:>4} "), t.dim())];
-        for (i, (_, _, n)) in b.iter().enumerate() {
+        for (i, n) in counts.iter().enumerate() {
             let e = (*n as usize * height * 8)
                 .div_ceil(max as usize)
                 .saturating_sub(row * 8)
@@ -463,33 +475,32 @@ pub fn columns(
             } else {
                 blend(t.accent, t.hues[1], row as f64 / height as f64)
             });
-            if mark.is_some_and(|(a, z)| (a..=z).contains(&i)) {
+            if mark.is_some_and(|(a, z)| (a..=z).contains(&i)) || cursor == Some(i) {
                 st = st.bg(t.select);
             }
             l.push(span(text, st));
         }
         out.push(Line::from(l));
     }
-    if let (Some(a), Some(z)) = (b.first(), b.last()) {
-        let w = b.len() * cw;
-        let (first, last) = (
-            a.0.strftime("%-d %b").to_string(),
-            z.0.strftime("%-d %b").to_string(),
-        );
-        let gap = w.saturating_sub(first.len());
-        let last = if gap > last.len() {
-            format!("{last:>gap$}")
-        } else {
-            String::new()
-        };
-        out.push(Line::from(span(format!("       {first}{last}"), t.dim())));
-    }
+    let w = counts.len() * cw;
+    let gap = w.saturating_sub(ends.0.len());
+    let last = if gap > ends.1.len() {
+        format!("{:>gap$}", ends.1)
+    } else {
+        String::new()
+    };
+    out.push(Line::from(span(
+        format!("       {}{last}", ends.0),
+        t.dim(),
+    )));
     out
 }
 
 /// A part of a calendar that can be clicked: where it is, counted from the
 /// calendar's first line and column, and the time it stands for.
 pub struct Spot {
+    /// Which day or month, counting from the first.
+    pub index: usize,
     pub x: usize,
     pub y: usize,
     pub w: usize,
@@ -501,8 +512,6 @@ pub struct Calendar {
     pub lines: Lines,
     /// The colour scale, for the title line.
     pub scale: Line<'static>,
-    /// The busiest day or month, if there's room for it.
-    pub note: Option<Line<'static>>,
     pub spots: Vec<Spot>,
     /// Each column's first day, so that dragging can select whole weeks.
     pub columns: Vec<Date>,
@@ -528,7 +537,8 @@ fn ink(t: &Theme, on: Color) -> Color {
     if lum(on) > 140.0 { d } else { l }
 }
 
-fn scale(t: &Theme) -> Line<'static> {
+/// The colour scale of heat charts.
+pub fn scale(t: &Theme) -> Line<'static> {
     let mut l = vec![span("less ", t.dim())];
     for c in t.heat {
         let ch = if t.name == "terminal" { "▒" } else { "■" };
@@ -538,21 +548,15 @@ fn scale(t: &Theme) -> Line<'static> {
     Line::from(l)
 }
 
-fn busiest(t: &Theme, best: Option<(String, u32)>) -> Option<Line<'static>> {
-    let (when, n) = best.filter(|b| b.1 > 0)?;
-    Some(Line::from(vec![
-        span(" ".repeat(CAL_LABEL), t.dim()),
-        span(
-            format!("Busiest {when}, {}", plural(n as usize, "login")),
-            t.dim(),
-        ),
-    ]))
-}
-
 /// Days as a calendar: one column per week, Monday at the top, months
 /// named above. Wide cells show the day of the month. `None` when the weeks
 /// don't fit in `width`.
-pub fn calendar(t: &Theme, days: &[(Date, u32)], width: usize) -> Option<Calendar> {
+pub fn calendar(
+    t: &Theme,
+    days: &[(Date, u32)],
+    width: usize,
+    cursor: Option<usize>,
+) -> Option<Calendar> {
     let (first, last) = (days.first()?.0, days.last()?.0);
     let lead = first.weekday().to_monday_zero_offset() as usize;
     let monday = first
@@ -653,10 +657,16 @@ pub fn calendar(t: &Theme, days: &[(Date, u32)], width: usize) -> Option<Calenda
                 let ch = if shaded { ch } else { '■' };
                 (ch.to_string().repeat(cw - gap), Style::new().fg(color))
             };
+            let style = if cursor == Some((d - first).get_days() as usize) {
+                Style::new().fg(t.on_accent).bg(t.accent)
+            } else {
+                style
+            };
             l.push(span(text, style));
             l.push(span(" ".repeat(gap), t.text()));
             let next = d.tomorrow().unwrap_or(d);
             spots.push(Spot {
+                index: (d - first).get_days() as usize,
                 x: CAL_LABEL + w * cw,
                 y: 1 + wd,
                 w: cw - gap,
@@ -666,18 +676,19 @@ pub fn calendar(t: &Theme, days: &[(Date, u32)], width: usize) -> Option<Calenda
         }
         lines.push(Line::from(l));
     }
-    let best = days
-        .iter()
-        .max_by_key(|(d, n)| (*n, std::cmp::Reverse(*d)))
-        .map(|(d, n)| (d.strftime("%a %-d %b %Y").to_string(), *n));
     Some(Calendar {
         lines,
         scale: scale(t),
-        note: busiest(t, best),
         spots,
         columns,
         cw,
     })
+}
+
+/// Months from the one holding `first` to the one holding `d`.
+pub fn month_index(first: Date, d: Date) -> usize {
+    let m = |d: Date| i32::from(d.year()) * 12 + i32::from(d.month());
+    (m(d) - m(first)).max(0) as usize
 }
 
 const MONTHS: [&str; 12] = [
@@ -686,7 +697,12 @@ const MONTHS: [&str; 12] = [
 
 /// Months as a grid, one row per year, for spans too long to show by day.
 /// Shows the newest `rows` years.
-pub fn year_calendar(t: &Theme, days: &[(Date, u32)], rows: usize) -> Calendar {
+pub fn year_calendar(
+    t: &Theme,
+    days: &[(Date, u32)],
+    rows: usize,
+    cursor: Option<usize>,
+) -> Calendar {
     let mut months: std::collections::BTreeMap<(i16, i8), u32> = Default::default();
     for (d, n) in days {
         *months.entry((d.year(), d.month())).or_default() += n;
@@ -698,7 +714,6 @@ pub fn year_calendar(t: &Theme, days: &[(Date, u32)], rows: usize) -> Calendar {
             return Calendar {
                 lines: Vec::new(),
                 scale: scale(t),
-                note: None,
                 spots: Vec::new(),
                 columns: Vec::new(),
                 cw: 0,
@@ -741,11 +756,17 @@ pub fn year_calendar(t: &Theme, days: &[(Date, u32)], rows: usize) -> Calendar {
             } else {
                 n.to_string()
             };
+            let style = if cursor == Some(month_index(first, start)) {
+                Style::new().fg(t.on_accent).bg(t.accent)
+            } else {
+                style
+            };
             l.push(span(format!("{text:>4}"), style));
             l.push(span(" ", t.text()));
             let from = when::midnight(start.max(first));
             let to = when::midnight(end.min(last).tomorrow().unwrap_or(end));
             spots.push(Spot {
+                index: month_index(first, start),
                 x: CAL_LABEL + (m as usize - 1) * W,
                 y: 1 + y,
                 w: W - 1,
@@ -764,16 +785,9 @@ pub fn year_calendar(t: &Theme, days: &[(Date, u32)], rows: usize) -> Calendar {
             t.dim(),
         )));
     }
-    let best = months
-        .iter()
-        .max_by_key(|((y, m), n)| (**n, std::cmp::Reverse((*y, *m))))
-        .and_then(|((y, m), n)| {
-            Some((Date::new(*y, *m, 1).ok()?.strftime("%B %Y").to_string(), *n))
-        });
     Calendar {
         lines,
         scale: scale(t),
-        note: busiest(t, best),
         spots,
         columns: Vec::new(),
         cw: W,

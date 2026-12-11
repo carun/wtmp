@@ -1,4 +1,4 @@
- wtmp  1 Overview  2 Sessions  3 Timeline  4 Boots  5 Users  6 Stats                                                             ● LIVE 30d
+ wtmp  1 Activity  2 Sessions  3 Timeline  4 Boots  5 Users                                                                      ● LIVE 30d
  ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
   ● arun              arun  ● active  33 sessions, 1d 22h logged in

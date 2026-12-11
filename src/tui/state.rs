@@ -7,7 +7,7 @@ use crate::config::{self, Config};
 use crate::model::{Boot, End, History, Range, Session};
 use crate::query::Query;
 use crate::report::{self, Report};
-use crate::stats::{self, By, Rank, Stats};
+use crate::stats::{self, By, Rank};
 use crate::theme::{Level, THEMES, Theme};
 use crate::view::Ctx;
 use crate::{html, text, watch, when};
@@ -22,49 +22,75 @@ use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
-    Overview,
+    Activity,
     Sessions,
     Timeline,
     Boots,
     Users,
-    Stats,
 }
 
 impl View {
-    pub const ALL: [View; 6] = [
-        View::Overview,
+    pub const ALL: [View; 5] = [
+        View::Activity,
         View::Sessions,
         View::Timeline,
         View::Boots,
         View::Users,
-        View::Stats,
     ];
 
     pub fn name(self) -> &'static str {
-        [
-            "Overview", "Sessions", "Timeline", "Boots", "Users", "Stats",
-        ][self as usize]
+        ["Activity", "Sessions", "Timeline", "Boots", "Users"][self as usize]
+    }
+
+    /// Also takes the names of the views Activity replaced.
+    pub fn find(name: &str) -> Option<View> {
+        let name = name.to_lowercase();
+        if name == "overview" || name == "stats" {
+            return Some(View::Activity);
+        }
+        View::ALL
+            .into_iter()
+            .find(|v| v.name().eq_ignore_ascii_case(&name))
     }
 }
 
-/// Parts of the overview that can be focused.
+/// Parts of the Activity view that can be focused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
     Now,
-    Heat,
-    Who,
-    How,
     Alerts,
+    Chart,
+    Ranks,
 }
 
 impl Panel {
-    pub const ALL: [Panel; 5] = [
-        Panel::Now,
-        Panel::Heat,
-        Panel::Who,
-        Panel::How,
-        Panel::Alerts,
-    ];
+    pub const ALL: [Panel; 4] = [Panel::Now, Panel::Alerts, Panel::Chart, Panel::Ranks];
+}
+
+/// How Activity draws the period, which depends on how long it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    /// One day or less: a column per hour.
+    Hours,
+    /// Up to 8 days: a row per day, a column per hour.
+    Days,
+    /// Longer: a calendar of days.
+    Calendar,
+    /// Too long for a calendar of days: a grid of months.
+    Months,
+    /// Any period folded into one week, by weekday and hour.
+    Week,
+}
+
+/// Where to return to with Esc.
+#[derive(Debug, Clone)]
+pub struct Back {
+    pub view: View,
+    pub period: Period,
+    pub filter: String,
+    pub panel: Panel,
+    pub pick: (usize, usize),
+    pub at: [usize; 5],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,9 +220,12 @@ pub enum Hit {
     Tab(View),
     Panel(Panel),
     Row(Panel, usize),
-    Heat(usize, usize),
-    /// A day or month of a calendar.
+    /// A cell of the Activity chart.
+    Cell(usize, usize),
+    /// Zooms into this stretch of time.
     Time(i64, i64),
+    /// Groups the rankings this way.
+    By(By),
     /// A row of the main list in the current view.
     List(usize),
     Choice(usize),
@@ -237,11 +266,19 @@ pub struct App {
     pub compact: bool,
 
     pub panel: Panel,
-    pub heat: (usize, usize),
-    /// Selected row of each overview panel.
-    pub rows: [usize; 5],
+    /// The selected cell of the chart: row and column, or 0 and a day or
+    /// month for calendars.
+    pub pick: Option<(usize, usize)>,
+    /// What the chart showed when last drawn, and its rows and columns.
+    pub mode: Mode,
+    pub shape: (usize, usize),
+    /// Shows a typical week instead of the days of a long period.
+    pub week: bool,
+    pub back: Vec<Back>,
+    /// Selected row of each Activity panel.
+    pub rows: [usize; 4],
     /// Selected row of each view, by `View`.
-    pub at: [usize; 6],
+    pub at: [usize; 5],
     pub by: By,
     pub window: (i64, i64),
     pub lanes_top: usize,
@@ -251,6 +288,8 @@ pub struct App {
     pub old_theme: Option<&'static Theme>,
     pub hits: Vec<(Rect, Hit)>,
     pub chart: Option<Chart>,
+    /// Where the chart's first column was last drawn.
+    pub chart_x: u16,
     pub drag: Option<(u16, u16)>,
     pub page: usize,
 
@@ -266,11 +305,8 @@ impl App {
         let c = o.config;
         let query = Query::parse(&o.filter)?;
         let view = match c.view.as_deref() {
-            None => View::Overview,
-            Some(v) => *View::ALL
-                .iter()
-                .find(|x| x.name().eq_ignore_ascii_case(v))
-                .ok_or_else(|| format!("settings: there's no view \"{v}\""))?,
+            None => View::Activity,
+            Some(v) => View::find(v).ok_or_else(|| format!("settings: there's no view \"{v}\""))?,
         };
         let default = ["user", "from", "via", "tty", "started", "lasted"].map(str::to_owned);
         let columns = c
@@ -307,10 +343,14 @@ impl App {
             sort: Sort::Newest,
             columns,
             compact: c.density.as_deref() == Some("compact"),
-            panel: Panel::Heat,
-            heat: (0, 0),
-            rows: [0; 5],
-            at: [0; 6],
+            panel: Panel::Chart,
+            pick: None,
+            mode: Mode::Calendar,
+            shape: (0, 0),
+            week: false,
+            back: Vec::new(),
+            rows: [0; 4],
+            at: [0; 5],
             by: By::User,
             window: (h.now - when::DAY, h.now),
             lanes_top: 0,
@@ -318,6 +358,7 @@ impl App {
             old_theme: None,
             hits: Vec::new(),
             chart: None,
+            chart_x: 0,
             drag: None,
             page: 10,
             live: c.live.unwrap_or(true),
@@ -328,7 +369,6 @@ impl App {
             config: c,
             h,
         };
-        app.heat = Stats::new(&app.h, app.range()).busiest().unwrap_or((0, 9));
         app.refresh();
         Ok(app)
     }
@@ -435,8 +475,7 @@ impl App {
             View::Sessions => self.found.len(),
             View::Boots => self.boots().len(),
             View::Users => self.users.len(),
-            View::Stats => self.ranks(self.by).len(),
-            View::Overview => self.panel_len(self.panel),
+            View::Activity => self.panel_len(self.panel),
             View::Timeline => 0,
         }
     }
@@ -444,14 +483,13 @@ impl App {
     pub fn panel_len(&self, p: Panel) -> usize {
         match p {
             Panel::Now => self.h.active().count(),
-            Panel::Heat => 0,
-            Panel::Who => self.ranks_all(By::User).len(),
-            Panel::How => self.ranks_all(By::Service).len(),
+            Panel::Chart => 0,
+            Panel::Ranks => self.ranks(self.by).len(),
             Panel::Alerts => self.alerts.len(),
         }
     }
 
-    /// Rankings that follow the filter, for Stats.
+    /// Rankings that follow the filter.
     pub fn ranks(&self, by: By) -> Vec<Rank> {
         let ok: std::collections::HashSet<_> = self
             .found
@@ -478,16 +516,9 @@ impl App {
         v
     }
 
-    /// Rankings of everything in the period, for the overview.
-    pub fn ranks_all(&self, by: By) -> Vec<Rank> {
-        let mut v = stats::rank(&self.h, self.range(), by, &|_| true);
-        v.retain(|r| r.count > 0);
-        v
-    }
-
     pub fn cursor(&mut self) -> &mut usize {
         match self.view {
-            View::Overview => &mut self.rows[self.panel as usize],
+            View::Activity => &mut self.rows[self.panel as usize],
             v => &mut self.at[v as usize],
         }
     }
@@ -506,9 +537,8 @@ impl App {
             self.lanes_top = self.lanes_top.saturating_add_signed(by);
             return;
         }
-        if self.view == View::Overview && self.panel == Panel::Heat {
-            let d = self.heat.0 as isize + by.signum();
-            self.heat.0 = d.clamp(0, 6) as usize;
+        if self.view == View::Activity && self.panel == Panel::Chart {
+            self.move_pick(by, false);
             return;
         }
         let n = self.list_len();
@@ -555,8 +585,66 @@ impl App {
 
     pub fn set_period(&mut self, p: Period) {
         self.period = p;
-        self.at = [0; 6];
+        self.at = [0; 5];
+        self.pick = None;
         self.refresh();
+    }
+
+    /// Remembers where we are, before going somewhere Esc should return from.
+    pub fn push(&mut self) {
+        self.back.push(Back {
+            view: self.view,
+            period: self.period,
+            filter: self.filter.clone(),
+            panel: self.panel,
+            pick: self.pick.unwrap_or_default(),
+            at: self.at,
+        });
+        // Enough for any real use; stops a held key growing it for ever.
+        if self.back.len() > 50 {
+            self.back.remove(0);
+        }
+    }
+
+    pub fn go_back(&mut self) -> bool {
+        let Some(b) = self.back.pop() else {
+            return false;
+        };
+        self.view = b.view;
+        self.panel = b.panel;
+        if self.filter != b.filter {
+            self.set_filter(&b.filter);
+        }
+        self.set_period(b.period);
+        self.pick = Some(b.pick);
+        self.at = b.at;
+        self.clamp();
+        true
+    }
+
+    /// Shows a stretch of time, in the same view.
+    pub fn zoom_to(&mut self, from: i64, to: i64) {
+        self.push();
+        self.set_period(Period::Only(Range { from, to }));
+    }
+
+    /// Moves the chart's selected cell: `by` rows, or columns if `across`.
+    pub fn move_pick(&mut self, by: isize, across: bool) {
+        let (rows, cols) = self.shape;
+        if rows == 0 || cols == 0 {
+            return;
+        }
+        let (r, c) = self.pick.unwrap_or_default();
+        let clamp = |v: isize, n: usize| v.clamp(0, n as isize - 1) as usize;
+        self.pick = Some(match (self.mode, across) {
+            // Calendars run down the weekdays, then across the weeks.
+            (Mode::Calendar, false) => (0, clamp(c as isize + by, cols)),
+            (Mode::Calendar, true) => (0, clamp(c as isize + 7 * by, cols)),
+            (Mode::Months, false) => (0, clamp(c as isize + 12 * by, cols)),
+            (Mode::Hours | Mode::Months, _) => (0, clamp(c as isize + by, cols)),
+            (Mode::Days | Mode::Week, false) => (clamp(r as isize + by, rows), c),
+            (Mode::Days | Mode::Week, true) => (r, (c as isize + by).rem_euclid(24) as usize),
+        });
     }
 
     pub fn act(&mut self, a: Action) {
@@ -860,54 +948,47 @@ impl App {
                         from: b.start,
                         to: end,
                     };
+                    self.push();
                     self.set_period(Period::Only(r));
-                    self.show("");
-                    self.say("Sessions during this boot; press t to change the time range");
+                    self.view = View::Sessions;
+                    self.set_filter("");
+                    self.say("Sessions during this boot; esc goes back");
                 }
             }
             View::Users => {
-                if let Some(u) = self.users.get(i) {
+                if let Some(u) = self.users.get(i).cloned() {
+                    self.push();
                     self.show(&format!("user:{u}"));
                 }
             }
-            View::Stats => {
-                if let Some(r) = self.ranks(self.by).get(i) {
-                    let key = r.key.clone();
-                    match self.by {
-                        By::Kernel => self.act(Action::Go(View::Boots)),
-                        by => self.show(&key_filter(by, &key)),
-                    }
-                }
-            }
-            View::Overview => match self.panel {
+            View::Activity => match self.panel {
                 Panel::Now => {
                     let user = self.h.active().nth(i).map(|s| s.user.clone());
                     if let Some(u) = user {
+                        self.push();
                         self.show(&format!("user:{u} is:active"));
                     }
                 }
-                Panel::Heat => {
-                    let (d, h) = self.heat;
-                    self.show(&format!(
-                        "on:{} hour:{h}",
-                        stats::WEEKDAYS[d].to_lowercase()
-                    ));
-                }
-                Panel::Who | Panel::How => {
-                    let by = if self.panel == Panel::Who {
-                        By::User
-                    } else {
-                        By::Service
-                    };
-                    if let Some(k) = self.ranks_all(by).get(i).map(|r| r.key.clone()) {
-                        self.show(&key_filter(by, &k));
+                Panel::Chart => self.open_cell(),
+                Panel::Ranks => {
+                    if let Some(r) = self.ranks(self.by).get(i) {
+                        let key = r.key.clone();
+                        self.push();
+                        match self.by {
+                            By::Kernel => self.act(Action::Go(View::Boots)),
+                            by => self.show(&key_filter(by, &key)),
+                        }
                     }
                 }
                 Panel::Alerts => match self.alerts.get(i).cloned() {
                     Some(Alert {
                         filter: Some(f), ..
-                    }) => self.show(&f),
+                    }) => {
+                        self.push();
+                        self.show(&f);
+                    }
                     Some(a) => {
+                        self.push();
                         self.view = View::Boots;
                         let at = self.boots().iter().position(|b| b.start == a.time);
                         self.at[View::Boots as usize] = at.unwrap_or(0);
@@ -915,6 +996,61 @@ impl App {
                     None => {}
                 },
             },
+        }
+    }
+
+    /// Opens the chart's selected cell: a day or month zooms in, an hour
+    /// lists its sessions.
+    pub fn open_cell(&mut self) {
+        let Some((r, c)) = self.pick else { return };
+        let range = self.range();
+        let days = stats::per_day(&self.h, range, &[]);
+        let Some(first) = days.first().map(|d| d.0) else {
+            return;
+        };
+        let clip = |from: i64, to: i64| (from.max(range.from), to.min(range.to));
+        let nth = |n: usize| {
+            first
+                .checked_add(jiff::Span::new().days(n as i64))
+                .unwrap_or(first)
+        };
+        match self.mode {
+            Mode::Calendar => {
+                let d = nth(c);
+                let (from, to) = clip(when::midnight(d), when::at_hour(d, 24));
+                self.zoom_to(from, to);
+            }
+            Mode::Months => {
+                let start = first.first_of_month();
+                let Ok(m) = start.checked_add(jiff::Span::new().months(c as i64)) else {
+                    return;
+                };
+                let next = m.checked_add(jiff::Span::new().months(1)).unwrap_or(m);
+                let (from, to) = clip(when::midnight(m), when::midnight(next));
+                self.zoom_to(from, to);
+            }
+            Mode::Days | Mode::Hours => {
+                let d = if self.mode == Mode::Days {
+                    nth(r)
+                } else {
+                    first
+                };
+                let (from, to) = clip(when::at_hour(d, c), when::at_hour(d, c + 1));
+                if from >= to {
+                    return;
+                }
+                self.push();
+                self.set_period(Period::Only(Range { from, to }));
+                self.view = View::Sessions;
+                self.say("Sessions in this hour; esc goes back");
+            }
+            Mode::Week => {
+                self.push();
+                self.show(&format!(
+                    "on:{} hour:{c}",
+                    stats::WEEKDAYS[r.min(6)].to_lowercase()
+                ));
+            }
         }
     }
 
@@ -977,9 +1113,7 @@ impl App {
                 self.set_window(from, to);
             }
         } else {
-            self.set_period(Period::Only(Range { from, to }));
-            let name = self.period.name(self.h.now);
-            self.say(format!("Showing {name}; press t to change"));
+            self.zoom_to(from, to);
         }
     }
 
