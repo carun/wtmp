@@ -4,32 +4,7 @@ Who logged in to this Linux machine, when, and from where. `wtmp` reads the logi
 database kept by [wtmpdb](https://github.com/thkukuk/wtmpdb) and shows it as a dashboard,
 as short reports, or as the classic `last`.
 
-```
- wtmp  1 Activity  2 Sessions  3 Timeline  4 Boots  5 Users          ● LIVE 30d
- ──────────────────────────────────────────────────────────────────────────────
-  / type / to filter: user:name  from:10.*  is:active  longer:1h     103 of 103
-
-  103 sessions       2 active now       at least 96.1% up  6 boots, 1 crash
-  ▼ 12%              ● ●                ━━━━━━━━━━━╌       ▲ 100%
-
-  Now 1/2       ● deploy     pts/1    10.0.4.17           sshd
-  Worth a look  ! Crash: the boot of 3 Dec 20:31 has no shutdown record
-▸ Logins each day: Fri 11 Dec 2026, 4 logins                    less ■■■■■ more
-       Nov 2026       Dec
-  Mon         16   23   30    7
-  Tue         17   24    1    8
-  Wed    11   18   25    2    9
-  Thu    12   19   26    3   10
-  Fri    13   20   27    4   11
-  Sat    14   21   28    5
-  Sun    15   22   29    6
-
-  How long sessions last             By user source service hour weekday kernel
-  under 1m     0  1-4h     █  38     arun       ███████████    89  ▼ 18%
-  1-5m     ▂   5  4-12h    ▃  10     deploy     █▎             10  ▲ 67%
-  5-15m    ▄  14  over 12h ▂   2     mani       ▎               2  = no change
-  15-60m   ▇  32                     kavya      ▏               1  = no change
-```
+![The wtmp dashboard: a calendar of logins, a day's hours, rankings, sessions, timeline and boots](docs/demo.gif)
 
 The Activity view draws the period to fit its length: hours for a day, days by hour for a
 week, a calendar for longer, and months for years. Enter or a click opens a day, month or hour,
@@ -108,6 +83,7 @@ UPDATE_SCREENS=1 cargo test                         # accept changes to the dash
 tests/compare-with-c.sh target/release/wtmp         # compare `last` with the C original
 tests/with-c-daemon.sh target/release/wtmp          # every command, against the C wtmpdbd
 tests/demo-db.py demo.db && cargo run -- -f demo.db # try it on invented logins
+tests/record-demo.py demo.db docs/demo.gif           # re-record the animation above
 ```
 
 ## Credits
