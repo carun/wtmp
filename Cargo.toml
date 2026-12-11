@@ -1,0 +1,23 @@
+[package]
+name = "wtmp"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Login history for Linux: a pure Rust wtmpdb client with a terminal dashboard"
+license = "BSD-2-Clause"
+repository = "https://github.com/carun/wtmp"
+
+[dependencies]
+clap = { version = "4.6", features = ["derive"] }
+jiff = "1.1"
+libc = "0.2"
+nucleo-matcher = "0.3"
+ratatui = "0.30"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+toml = "1.2"
+toml_edit = "0.25"
+
+[profile.release]
+lto = "thin"
+strip = true
