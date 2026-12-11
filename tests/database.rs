@@ -243,7 +243,35 @@ fn not_files() {
     assert!(read_file(&t.db()).is_err());
     assert!(read_file(&t.0).is_err());
     std::os::unix::fs::symlink("/dev/zero", t.db()).unwrap();
-    assert!(read_file(&t.db()).is_err(), "links aren't followed");
+    assert!(read_file(&t.db()).is_err(), "a link to a device isn't read");
+}
+
+/// Ubuntu links /var/lib/wtmpdb/wtmp.db to /var/log/wtmp.db.
+#[test]
+fn a_linked_database_is_followed() {
+    if !have_sqlite() {
+        return;
+    }
+    let t = Temp::new("link");
+    fs::create_dir(t.0.join("log")).unwrap();
+    fs::create_dir(t.0.join("lib")).unwrap();
+    let real = t.0.join("log/wtmp.db");
+    let link = t.0.join("lib/wtmp.db");
+    std::os::unix::fs::symlink("../log/wtmp.db", &link).unwrap();
+    sql(&real, &format!("{TABLE} {}", fill(5000)));
+    assert_eq!(read_file(&link).unwrap().len(), agrees(&real));
+
+    // SQLite keeps the journal beside the real file, not the link.
+    let s = Session::start(
+        &link,
+        "PRAGMA cache_size=5; BEGIN; UPDATE wtmp SET User='corrupted', TTY='xxxxxxxxxxxxxxxxxxxxxxxx';",
+    );
+    s.kill();
+    assert!(
+        t.0.join("log/wtmp.db-journal").exists(),
+        "the test's premise"
+    );
+    assert!(matches!(read_file(&link), Err(Error::Pending(..))));
 }
 
 /// Damaged files give an error or odd rows, but never a crash or a hang.

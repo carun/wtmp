@@ -92,7 +92,19 @@ pub fn from_daemon(socket: &Path) -> Result<Vec<Row>, varlink::Error> {
 }
 
 /// Files `wtmpdb rotate` left next to the database: wtmp_20260131.db, wtmp_20260131_1.db.
+/// Rotated files sit next to the database; when it is a link, look beside
+/// both the link and the file it points to.
 fn archives(path: &Path) -> Vec<PathBuf> {
+    let mut found = archives_beside(path);
+    if let Ok(real) = std::fs::canonicalize(path) {
+        found.extend(archives_beside(&real));
+    }
+    let mut seen = HashSet::new();
+    found.retain(|p| seen.insert(std::fs::canonicalize(p).unwrap_or_else(|_| p.clone())));
+    found
+}
+
+fn archives_beside(path: &Path) -> Vec<PathBuf> {
     let (Some(dir), Some(stem)) = (path.parent(), path.file_stem().and_then(|s| s.to_str())) else {
         return Vec::new();
     };

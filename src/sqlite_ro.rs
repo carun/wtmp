@@ -73,7 +73,11 @@ pub struct Row {
 }
 
 pub fn read_file(path: &Path) -> Result<Vec<Row>, Error> {
-    parse(&load_locked(path)?)
+    // Distributions often link /var/lib/wtmpdb/wtmp.db to /var/log/wtmp.db.
+    // SQLite follows the link and keeps its journal next to the real file,
+    // so resolve it first and look for the journal there too.
+    let real = std::fs::canonicalize(path).map_err(|e| Error::Io(path.to_owned(), e))?;
+    parse(&load_locked(&real)?)
 }
 
 // ---- locking -------------------------------------------------------------
@@ -128,7 +132,7 @@ fn load_locked(path: &Path) -> Result<Vec<u8>, Error> {
     let io_err = |e| Error::Io(path.to_owned(), e);
     let mut file = OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .custom_flags(libc::O_CLOEXEC | libc::O_NONBLOCK)
         .open(path)
         .map_err(io_err)?;
     if !file.metadata().map_err(io_err)?.is_file() {
